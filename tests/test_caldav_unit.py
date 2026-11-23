@@ -411,6 +411,32 @@ class TestCalDAV:
         assert response.status == 200
         assert response.tree is None
 
+    def test_todos_sorts_valid_tasks_before_unparseable_task(self):
+        responses = []
+        for name, due in [("late", "20070503"), ("bad", "2007-05-02"), ("early", "20070501")]:
+            data = todo.replace("20070313T123432Z-456553@example.com", name).replace(
+                "20070501", due
+            )
+            responses.append(f"""<d:response>
+  <d:href>/calendar/{name}.ics</d:href>
+  <d:propstat><d:prop><cal:calendar-data>{data}</cal:calendar-data></d:prop>
+  <d:status>HTTP/1.1 200 OK</d:status></d:propstat>
+</d:response>""")
+        xml = (
+            '<d:multistatus xmlns:d="DAV:" xmlns:cal="urn:ietf:params:xml:ns:caldav">'
+            + "".join(responses)
+            + "</d:multistatus>"
+        )
+        calendar = Calendar(MockedDAVClient(xml), url="/calendar/")
+
+        tasks = calendar.todos()
+
+        assert [task.url.path for task in tasks] == [
+            "/calendar/early.ics",
+            "/calendar/late.ics",
+            "/calendar/bad.ics",
+        ]
+
     def testSearchForRecurringTask(self):
         client = MockedDAVClient(recurring_task_response)
         calendar = Calendar(client, url="/calendar/issue491/")
