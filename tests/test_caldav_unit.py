@@ -10765,3 +10765,17 @@ class TestURLSameOrigin:
         assert not URL("https://cal.example.com/")._same_origin(
             URL("https://cal.example.com:8443/")
         )
+
+
+class TestProxyHandling:
+    """``_proxies_for`` maps the request scheme to the configured proxy."""
+
+    def test_proxies_for_without_proxy(self) -> None:
+        client = DAVClient(url="https://cal.example.com/")
+        assert client._proxies_for(URL("https://cal.example.com/")) is None
+
+    def test_proxies_for_maps_request_scheme(self) -> None:
+        client = DAVClient(url="https://cal.example.com/", proxy="http://proxy.example.com:3128")
+        assert client._proxies_for(URL("https://cal.example.com/")) == {
+            "https": "http://proxy.example.com:3128"
+        }
