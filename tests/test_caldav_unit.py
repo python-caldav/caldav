@@ -2536,17 +2536,7 @@ END:VCALENDAR"""
         finally:
             Calendar.search = original_search
 
-    @pytest.mark.parametrize(
-        "resource_data",
-        [
-            ev1,
-            todo.replace(
-                "20070313T123432Z-456553@example.com", "20010712T182145Z-123401@example.com"
-            ).replace("DUE;VALUE=DATE:20070501", "DUE:2007-05-01"),
-        ],
-        ids=["valid", "unparseable"],
-    )
-    def testGetObjectByUidExactMatch(self, resource_data):
+    def testGetObjectByUidExactMatch(self):
         """
         get_object_by_uid() must return only an object with the exact requested UID,
         even if the server (doing a substring search) returns objects with UIDs
@@ -2573,7 +2563,7 @@ END:VCALENDAR
     <d:href>/calendar/ev1.ics</d:href>
     <d:propstat>
       <d:prop>
-        <cal:calendar-data>{resource_data}</cal:calendar-data>
+        <cal:calendar-data>{ev1}</cal:calendar-data>
       </d:prop>
       <d:status>HTTP/1.1 200 OK</d:status>
     </d:propstat>
@@ -2598,6 +2588,15 @@ END:VCALENDAR
         # Searching for a UID that exists only as a substring of another should fail
         with pytest.raises(error.NotFoundError):
             calendar.get_object_by_uid("20010712T182145Z-123401@example.com-nope")
+
+    def test_get_object_by_uid_returns_unparseable_todo(self):
+        data = todo.replace("DUE;VALUE=DATE:20070501", "DUE:2007-05-01")
+        calendar = Calendar(MockedDAVClient(_multistatus(data)), url="/dav/user/mycal/")
+
+        task = calendar.get_object_by_uid("20070313T123432Z-456553@example.com")
+
+        assert task.url.path == "/dav/user/mycal/daily.ics"
+        assert "DUE:2007-05-01" in task.data
 
 
 class TestAsyncGetObjectByUid:
