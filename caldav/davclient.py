@@ -210,21 +210,8 @@ class DAVClient(BaseDAVClient):
         self.url = self.url.with_alias_at(at_spellings_are_aliased(self.features))
         # Prepare proxy info
         if proxy is not None:
-            _proxy = proxy
-            # niquests library expects the proxy url to have a scheme
-            if "://" not in proxy:
-                _proxy = self.url.scheme + "://" + proxy
-
-            # add a port is one is not specified
-            # TODO: this will break if using basic auth and embedding
-            # username:password in the proxy URL
-            proxy_parts = _proxy.split(":")
-            proxy_has_no_port = len(proxy_parts) == 2
-            if proxy_has_no_port:
-                _proxy += ":8080"
-            log.debug("init - proxy: %s" % (_proxy))
-
-            self.proxy = _proxy
+            self.proxy = self._normalize_proxy(proxy)
+            log.debug("init - proxy: %s" % (self.proxy))
 
         # Build global headers
         self.headers = CaseInsensitiveDict(

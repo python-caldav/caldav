@@ -342,6 +342,22 @@ class BaseDAVClient(ABC):
             return None
         return {url_obj.scheme: self.proxy}
 
+    @staticmethod
+    def _normalize_proxy(proxy: str) -> str:
+        """The proxy URL as both clients use it.
+
+        A proxy is reached over plain HTTP even when the server itself is
+        HTTPS, so a proxy given without a scheme gets ``http://``.  A proxy
+        given without a port gets port 8080.  The port check parses the URL,
+        so a proxy with ``username:password@`` in it is handled too.
+        """
+        if "://" not in proxy:
+            proxy = "http://" + proxy
+        parsed = urlparse(proxy)
+        if parsed.port is None:
+            proxy = parsed._replace(netloc=parsed.netloc + ":8080").geturl()
+        return proxy
+
     def _redirect_target(
         self, method: str, url_obj: URL, status_code: int, headers: Any
     ) -> URL | None:

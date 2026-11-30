@@ -198,9 +198,7 @@ class AsyncDAVClient(BaseDAVClient):
 
         # Store SSL and proxy settings for client creation
         self._http2 = None
-        self._proxy = proxy
-        if self._proxy is not None and "://" not in self._proxy:
-            self._proxy = "http://" + self._proxy
+        self._proxy = None if proxy is None else self._normalize_proxy(proxy)
         self._ssl_verify_cert = ssl_verify_cert
         self._ssl_cert = ssl_cert
         self._timeout = timeout

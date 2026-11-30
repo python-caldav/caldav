@@ -10731,15 +10731,33 @@ class TestDurationSentAsDue:
 
 
 class TestProxyDefaultPort:
-    """DAVClient adds port 8080 only when the proxy URL has no port."""
+    """Both clients normalise the proxy URL the same way: ``http://`` and port 8080 unless given."""
 
     def test_proxy_without_port_gets_default_port(self) -> None:
         client = DAVClient(url="https://cal.example.com/", proxy="proxy.example.com")
-        assert client.proxy == "https://proxy.example.com:8080"
+        assert client.proxy == "http://proxy.example.com:8080"
 
     def test_proxy_with_port_keeps_it(self) -> None:
         client = DAVClient(url="https://cal.example.com/", proxy="proxy.example.com:3128")
-        assert client.proxy == "https://proxy.example.com:3128"
+        assert client.proxy == "http://proxy.example.com:3128"
+
+    def test_proxy_with_scheme_gets_default_port(self) -> None:
+        client = DAVClient(url="https://cal.example.com/", proxy="http://proxy.example.com")
+        assert client.proxy == "http://proxy.example.com:8080"
+
+    def test_proxy_with_credentials_gets_default_port(self) -> None:
+        client = DAVClient(
+            url="https://cal.example.com/", proxy="http://user:secret@proxy.example.com"
+        )
+        assert client.proxy == "http://user:secret@proxy.example.com:8080"
+
+    def test_sync_and_async_clients_agree(self) -> None:
+        from caldav.async_davclient import AsyncDAVClient
+
+        for proxy in ("proxy.example.com", "proxy.example.com:3128", "https://proxy.example.com"):
+            sync_client = DAVClient(url="https://cal.example.com/", proxy=proxy)
+            async_client = AsyncDAVClient(url="https://cal.example.com/", proxy=proxy)
+            assert sync_client.proxy == async_client.proxy
 
 
 class TestURLSameOrigin:
