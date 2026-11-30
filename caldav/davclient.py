@@ -92,7 +92,6 @@ class DAVClient(BaseDAVClient):
     the constructor (__init__), the principal method and the calendar method.
     """
 
-    proxy: str | None = None
     url: URL = None
     huge_tree: bool = False
 
@@ -211,21 +210,8 @@ class DAVClient(BaseDAVClient):
         self.url = self.url.with_alias_at(at_spellings_are_aliased(self.features))
         # Prepare proxy info
         if proxy is not None:
-            _proxy = proxy
-            # niquests library expects the proxy url to have a scheme
-            if "://" not in proxy:
-                _proxy = self.url.scheme + "://" + proxy
-
-            # add a port is one is not specified
-            # TODO: this will break if using basic auth and embedding
-            # username:password in the proxy URL
-            proxy_parts = _proxy.split(":")
-            proxy_has_no_port = len(proxy_parts) == 2
-            if proxy_has_no_port:
-                _proxy += ":8080"
-            log.debug("init - proxy: %s" % (_proxy))
-
-            self.proxy = _proxy
+            self.proxy = self._normalize_proxy(proxy)
+            log.debug("init - proxy: %s" % (self.proxy))
 
         # Build global headers
         self.headers = CaseInsensitiveDict(
@@ -769,9 +755,8 @@ class DAVClient(BaseDAVClient):
         """
         url_obj, combined_headers = self._prepare_request(url, method, body, headers)
 
-        proxies = None
-        if self.proxy is not None:
-            proxies = {url_obj.scheme: self.proxy}
+        proxies = self._proxies_for(url_obj)
+        if proxies is not None:
             log.debug("using proxy - %s" % (proxies))
 
         r = self.session.request(
