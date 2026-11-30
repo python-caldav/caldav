@@ -349,7 +349,7 @@ class BaseDAVClient(ABC):
         if not location:
             return None
         target = URL.objectify(urljoin(str(url_obj), location))
-        if not url_obj.same_origin(target):
+        if not url_obj._same_origin(target):
             log.warning(
                 "%s %s was redirected to %s, on another host or port - not following",
                 method,

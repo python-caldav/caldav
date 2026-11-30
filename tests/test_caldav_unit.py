@@ -10743,16 +10743,25 @@ class TestProxyDefaultPort:
 
 
 class TestURLSameOrigin:
-    """``URL.same_origin`` decides whether credentials may follow a redirect."""
+    """``URL._same_origin`` decides whether credentials may follow a redirect."""
 
     def test_same_host_scheme_and_port(self) -> None:
-        assert URL("https://cal.example.com/a/").same_origin(URL("https://cal.example.com/b/"))
+        assert URL("https://cal.example.com/a/")._same_origin(URL("https://cal.example.com/b/"))
 
     def test_other_host_is_refused(self) -> None:
-        assert not URL("https://cal.example.com/").same_origin(URL("https://other.example.com/"))
+        assert not URL("https://cal.example.com/")._same_origin(URL("https://other.example.com/"))
 
     def test_http_to_https_upgrade_is_allowed(self) -> None:
-        assert URL("http://cal.example.com/").same_origin(URL("https://cal.example.com/"))
+        assert URL("http://cal.example.com/")._same_origin(URL("https://cal.example.com/"))
 
     def test_https_to_http_downgrade_is_refused(self) -> None:
-        assert not URL("https://cal.example.com/").same_origin(URL("http://cal.example.com/"))
+        assert not URL("https://cal.example.com/")._same_origin(URL("http://cal.example.com/"))
+
+    def test_host_alias_is_allowed(self) -> None:
+        url = URL("https://cal.example.com/", host_aliases={"alias.example.com"})
+        assert url._same_origin(URL("https://alias.example.com/"))
+
+    def test_other_port_is_refused(self) -> None:
+        assert not URL("https://cal.example.com/")._same_origin(
+            URL("https://cal.example.com:8443/")
+        )

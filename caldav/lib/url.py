@@ -172,7 +172,7 @@ class URL:
             aliases |= {self.hostname}
         return URL(new._raw(), alias_at=self.alias_at, host_aliases=aliases)
 
-    def same_origin(self, target: "URL") -> bool:
+    def _same_origin(self, target: "URL") -> bool:
         """Whether credentials for this URL may go along to ``target``.
 
         The same host (or one of its ``host_aliases``), port and scheme - or
