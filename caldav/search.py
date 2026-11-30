@@ -17,6 +17,7 @@ from .collection import Calendar
 from .elements import cdav, dav
 from .lib import error
 from .lib.python_utilities import to_normal_str
+from .lib.time_range import TIME_RANGE_MARGIN, widen
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -27,28 +28,6 @@ if TYPE_CHECKING:
     from .collection import Calendar as AsyncCalendar
 
 _icalendar_types = TypesFactory()
-
-## Dates and floating times have no time zone, and a CalDAV server
-## compares them as if they were in UTC (RFC 4791 section 9.9).  In the
-## time zone of the user they may be up to 14 hours off.  When the result
-## is filtered client-side, the time range sent to the server is widened
-## by this margin, and the client-side filter does the exact cut.
-## https://github.com/python-caldav/caldav/issues/545
-_TIME_RANGE_MARGIN = timedelta(days=1)
-
-
-def _widen(start: Any, end: Any, margin: timedelta | None) -> tuple[Any, Any]:
-    """Widen the range start-end by margin on each side (open ends stay open)."""
-    if not margin:
-        return (start, end)
-
-    def _shift(value: Any, delta: timedelta) -> Any:
-        try:
-            return value and value + delta
-        except OverflowError:  ## datetime.min / datetime.max
-            return value
-
-    return (_shift(start, -margin), _shift(end, margin))
 
 
 def _collation_to_caldav(collation: Collation, case_sensitive: bool = True) -> str:
@@ -164,7 +143,7 @@ def _build_search_xml_query(
     """Build a CalDAV calendar-query XML request body.
 
     ``time_range_margin`` widens the time ranges (also for expansion and
-    alarms) sent to the server; see ``_TIME_RANGE_MARGIN``.
+    alarms) sent to the server; see ``TIME_RANGE_MARGIN``.
     """
     alarm_margin = time_range_margin
     if getattr(searcher, "_injected_range", False):
@@ -174,7 +153,7 @@ def _build_search_xml_query(
     if server_expand:
         if not searcher.start or not searcher.end:
             raise error.ReportError("can't expand without a date range")
-        data += cdav.Expand(*_widen(searcher.start, searcher.end, time_range_margin))
+        data += cdav.Expand(*widen(searcher.start, searcher.end, time_range_margin))
         ## DAViCal ignores <C:expand> once schedule-tag is asked for.  An
         ## expanded occurrence is not saved as it is anyway.
         tag_props.remove(cdav.ScheduleTag)
@@ -216,12 +195,12 @@ def _build_search_xml_query(
         filters.extend([vStatusNeedsAction])
 
     if searcher.start or searcher.end:
-        filters.append(cdav.TimeRange(*_widen(searcher.start, searcher.end, time_range_margin)))
+        filters.append(cdav.TimeRange(*widen(searcher.start, searcher.end, time_range_margin)))
 
     if searcher.alarm_start or searcher.alarm_end:
         filters.append(
             cdav.CompFilter("VALARM")
-            + cdav.TimeRange(*_widen(searcher.alarm_start, searcher.alarm_end, alarm_margin))
+            + cdav.TimeRange(*widen(searcher.alarm_start, searcher.alarm_end, alarm_margin))
         )
 
     comp_mappings = [
@@ -545,11 +524,9 @@ class CalDAVSearcher(Searcher):
         * **def** - matches if property is defined (value parameter ignored)
         * **undef** - matches if property is not defined (value parameter ignored)
 
-        The negations and ``def`` need icalendar-searcher 1.1.0 or later,
-        ``in`` an icalendar-searcher release with it.
-        search() decides them client-side and leaves them out of the
-        server query, unless ``post_filter=False``; then, as with
-        build_search_xml_query() on its own, they are sent as the
+        search() decides the negations, ``def`` and ``in`` client-side and
+        leaves them out of the server query, unless ``post_filter=False``;
+        then, as with build_search_xml_query() on its own, they are sent as the
         closest CalDAV filter that never excludes a match, and !=, def
         and in match any object where the property is defined.
 
@@ -739,7 +716,7 @@ class CalDAVSearcher(Searcher):
                 or not calendar.client.features.is_supported("search.text.case-sensitive")
                 or not calendar.client.features.is_supported("search.time-range.accurate")
                 ## the server can't place dates and floating times in the
-                ## time zone of the search, see _TIME_RANGE_MARGIN
+                ## time zone of the search, see TIME_RANGE_MARGIN
                 or ((self.start or self.end) and not self._injected_range)
                 or self.alarm_start
                 or self.alarm_end
@@ -974,7 +951,7 @@ class CalDAVSearcher(Searcher):
                     props=props,
                     filters=xml,
                     _hacks=_hacks,
-                    _time_range_margin=_TIME_RANGE_MARGIN if cw and post_filter else None,
+                    _time_range_margin=TIME_RANGE_MARGIN if cw and post_filter else None,
                 )
 
             ## A CALDAV:time-range (and VALARM) filter is a component-level filter:

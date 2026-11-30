@@ -22,9 +22,17 @@ import pytest_asyncio
 from caldav import Event, FreeBusy, Todo
 from caldav.compatibility_hints import FeatureSet, write_delay
 from caldav.config import resolve_features
+from caldav.elements import cdav
 from caldav.lib import error
 from caldav.testing.search_cache_delay import SearchCacheDelay
 
+from .fixture_helpers import (
+    NEW_YORK_TIMEZONE,
+    REMOVE_CALENDAR_TIMEZONE,
+    busy_times,
+    floating_freebusy_cases,
+    floating_freebusy_events,
+)
 from .test_caldav import (
     ev1 as ev1_static,  # old-date (2006); distinct from ev1() near-future generator
 )
@@ -1445,6 +1453,68 @@ class AsyncFunctionalTestsBaseClass:
         )
         assert isinstance(freebusy, FreeBusy)
         assert freebusy.vobject_instance.vfreebusy
+
+    @pytest.mark.asyncio
+    async def test_freebusy_request_cut_to_range(self, async_calendar: Any) -> None:
+        """The busy times are in UTC, cut to the range and sorted"""
+        self.skip_unless_support("save-load.event")
+        self.skip_unless_support("freebusy-query")
+        c = async_calendar
+        await self._make_opaque(c)
+        day = (datetime.now(timezone.utc) + timedelta(days=2)).replace(
+            hour=0, minute=0, second=0, microsecond=0
+        )
+        await c.add_event(
+            uid="fb1",
+            summary="busy",
+            dtstart=day + timedelta(hours=9),
+            dtend=day + timedelta(hours=11),
+        )
+        ## outside the range, but within the day more the server is asked for
+        await c.add_event(
+            uid="fb2",
+            summary="busy later",
+            dtstart=day + timedelta(hours=14),
+            dtend=day + timedelta(hours=15),
+        )
+        await self._wait_for_search_cache(c)
+
+        freebusy = await c.freebusy_request(day + timedelta(hours=10), day + timedelta(hours=12))
+        [component] = freebusy.icalendar_instance.walk("VFREEBUSY")
+        assert component.decoded("DTSTART") == day + timedelta(hours=10)
+        assert component.decoded("DTEND") == day + timedelta(hours=12)
+        assert busy_times(freebusy) == [(day + timedelta(hours=10), day + timedelta(hours=11))]
+
+    @pytest.mark.asyncio
+    async def test_freebusy_request_floating(self, async_calendar: Any) -> None:
+        """All-day events and floating times are busy in the calendar's time
+        zone, also where the range overlaps them in that time zone only"""
+        self.skip_unless_support("save-load.event")
+        self.skip_unless_support("freebusy-query.floating")
+        c = async_calendar
+        await self._make_opaque(c)
+        await c.set_properties([cdav.CalendarTimeZone(NEW_YORK_TIMEZONE)])
+        try:
+            day = date.today() + timedelta(days=2)
+            for ical_data in floating_freebusy_events(day).values():
+                await c.add_event(ical_data)
+            await self._wait_for_search_cache(c)
+
+            for start, end, expected in floating_freebusy_cases(day):
+                assert busy_times(await c.freebusy_request(start, end)) == expected
+        finally:
+            await c.client.proppatch(str(c.url), REMOVE_CALENDAR_TIMEZONE)
+
+    async def _make_opaque(self, calendar: Any) -> None:
+        if not self.is_supported("create-calendar.opaque"):
+            await calendar.set_properties([cdav.ScheduleCalendarTransp() + cdav.Opaque()])
+
+    @staticmethod
+    async def _wait_for_search_cache(calendar: Any) -> None:
+        ## the free-busy-query is answered from the same lagging index as a search
+        search_cache = SearchCacheDelay.from_features(calendar.client.features)
+        if search_cache:
+            await asyncio.sleep(search_cache.delay)
 
     @pytest.mark.asyncio
     async def test_recurring_date_search(self, async_calendar: Any) -> None:

@@ -1,44 +1,16 @@
 #!/usr/bin/env python
-import logging
-from datetime import datetime, timezone
+from datetime import date, datetime
 from typing import ClassVar
 
 from caldav.lib.namespace import ns
+from caldav.lib.time_range import to_utc_datetime, utc_tz  # noqa: F401
 
 from .base import BaseElement, NamedBaseElement, ValuedBaseElement
 
-utc_tz = timezone.utc
 
-
-def _to_utc_date_string(ts):
-    # type (Union[date,datetime]]) -> str
+def _to_utc_date_string(ts: date | datetime) -> str:
     """coerce datetimes to UTC (assume localtime if nothing is given)"""
-    if isinstance(ts, datetime):
-        try:
-            ## for any python version, this should work for a non-native
-            ## timestamp.
-            ## in python 3.6 and higher, ts.astimezone() will assume a
-            ## naive timestamp is localtime (and so do we)
-            ts = ts.astimezone(utc_tz)
-        except (OverflowError, OSError, ValueError):
-            ## native time stamp and the current python version is
-            ## not able to treat it as localtime.
-            import tzlocal
-
-            if ts.tzinfo is None:
-                ts = ts.replace(tzinfo=tzlocal.get_localzone())
-            try:
-                ts = ts.astimezone(utc_tz)
-            except OverflowError:
-                ## outside what UTC can hold, i.e. within a day of
-                ## datetime.min or datetime.max
-                if ts.year == datetime.min.year:
-                    logging.error("Cannot coerce datetime %s to UTC. Changed to min-date.", ts)
-                    ts = datetime.min.replace(tzinfo=utc_tz)
-                else:
-                    logging.error("Cannot coerce datetime %s to UTC. Changed to max-date.", ts)
-                    ts = datetime.max.replace(tzinfo=utc_tz)
-
+    ts = to_utc_datetime(ts)
     ## not strftime("%Y"): it does not zero-pad years before 1000 on Linux with Python < 3.14
     return f"{ts.year:04d}" + ts.strftime("%m%dT%H%M%SZ")
 
@@ -211,6 +183,18 @@ class ScheduleInboxURL(BaseElement):
 
 class ScheduleOutboxURL(BaseElement):
     tag: ClassVar[str] = ns("C", "schedule-outbox-URL")
+
+
+class ScheduleCalendarTransp(BaseElement):
+    tag: ClassVar[str] = ns("C", "schedule-calendar-transp")
+
+
+class Opaque(BaseElement):
+    tag: ClassVar[str] = ns("C", "opaque")
+
+
+class Transparent(BaseElement):
+    tag: ClassVar[str] = ns("C", "transparent")
 
 
 class ScheduleResponse(BaseElement):
