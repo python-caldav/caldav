@@ -1846,20 +1846,6 @@ class TestSearchBatchLoadIntegration:
         assert len(results) == 1
 
 
-def _searcher_has_in_operator() -> bool:
-    try:
-        CalDAVSearcher().add_property_filter("SUMMARY", ["x"], operator="in")
-    except NotImplementedError:
-        return False
-    return True
-
-
-## The "in" operator is newer than the oldest icalendar-searcher supported
-needs_in_operator = pytest.mark.skipif(
-    not _searcher_has_in_operator(), reason="icalendar-searcher has no in operator"
-)
-
-
 class TestNegatedOperators:
     """The negated and presence operators: ``!=``, ``!contains`` and ``def``.
 
@@ -2000,7 +1986,6 @@ class TestNegatedOperators:
         assert b'prop-filter name="SUMMARY"' in xml
         assert b"text-match" not in xml
 
-    @needs_in_operator
     @pytest.mark.parametrize(
         ("values", "expected"),
         [
@@ -2023,7 +2008,6 @@ class TestNegatedOperators:
         uids = {str(r.icalendar_component["UID"]).split("@")[0] for r in results}
         assert uids == expected
 
-    @needs_in_operator
     @pytest.mark.parametrize(
         "supported", [True, False, "search.text"], ids=["all", "none", "no-text-search"]
     )
@@ -2037,7 +2021,6 @@ class TestNegatedOperators:
         uids = {str(r.icalendar_component["UID"]).split("@")[0] for r in results}
         assert uids == {"one", "three"}
 
-    @needs_in_operator
     def test_search_in_without_post_filter_sends_bare_prop_filter(self) -> None:
         """With post_filter=False the server's answer is trusted, and the
         query asks only for the property to be defined: a superset."""
@@ -2053,7 +2036,6 @@ class TestNegatedOperators:
             assert b'prop-filter name="SUMMARY"' in body
             assert b"text-match" not in body
 
-    @needs_in_operator
     def test_xml_in_is_a_bare_prop_filter(self) -> None:
         searcher = CalDAVSearcher(event=True)
         searcher.add_property_filter("SUMMARY", ["rain", "Training"], operator="in")

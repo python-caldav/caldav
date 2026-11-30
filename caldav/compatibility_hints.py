@@ -400,6 +400,11 @@ hence, "fragile".
                 "behaviour": "'mkcol-required' when MKCALENDAR is refused and the RFC5689 extended MKCOL has to be used instead - the library selects MKCOL for exactly this value.  'empty-207' when the server answers a successful creation with a multistatus whose DAV:response carries neither a DAV:status nor a DAV:propstat, in violation of RFC4918 section 13 (Bedework 5); purely descriptive, the library copes with it either way.  Otherwise free text describing a limit, e.g. a cap on the number of calendars per account (GMX).  A creation that is accepted but materialises later is synchronous-write.create-calendar.",
             },
         },
+        "create-calendar.opaque": {
+            "default": {"support": "full"},
+            "description": "The events of a newly created calendar count as busy time: the calendar is opaque or has no schedule-calendar-transp property, which RFC 6638 section 9.1 has taken as opaque.  'unsupported' when new calendars are transparent (Bedework 3), and their events are no busy time in a free-busy-query until schedule-calendar-transp is set to opaque.",
+            "links": ["https://datatracker.ietf.org/doc/html/rfc6638#section-9.1"],
+        },
         "create-calendar.auto": {
             "default": { "support": "unsupported" },
             "description": "Accessing a calendar which does not exist automatically creates it",
@@ -978,6 +983,15 @@ hence, "fragile".
             'description': "Server supports the RFC4791 free/busy-query REPORT (section 7.10): a REPORT sent directly to a calendar collection to retrieve free/busy time for a range. See also scheduling.freebusy-query for the RFC6638 variant which POSTs a VFREEBUSY to the schedule outbox.",
             "links": [
                 "https://datatracker.ietf.org/doc/html/rfc4791#section-7.10",
+            ],
+        },
+        'freebusy-query.floating': {
+            'description': "A free-busy-query (RFC 4791 section 7.10) places all-day events and events at a floating time in the time zone of the calendar's calendar-timezone property (section 5.2.2), as section 7.3 requires where the property is set, and also looks for them there.  'quirk' when it places them there but looks for them as if they were in UTC, so a range they overlap in that time zone only leaves them out (sabre/dav: Nextcloud, Baikal, Davis; also DAViCal); freebusy_request() asks for a day more on each side and cuts the answer back.  'unsupported' when it places them in another time zone, such as UTC.  'unknown' when the calendar-timezone property can't be set.",
+            'default': {'support': 'full'},
+            "links": [
+                "https://datatracker.ietf.org/doc/html/rfc4791#section-7.3",
+                "https://datatracker.ietf.org/doc/html/rfc4791#section-7.10",
+                "https://datatracker.ietf.org/doc/html/rfc4791#section-5.2.2",
             ],
         },
         "principal-search": {
@@ -1770,6 +1784,8 @@ xandikos = {
 ## There is much development going on at Radicale as of summar 2025,
 ## so I'm expecting this list to shrink a lot soon.
 radicale = {
+    ## Probed 2026-11-30 by caldav-server-tester
+    "freebusy-query.floating": {"support": "unsupported", "behaviour": "an all-day event is placed in UTC; an event at a floating time is placed in UTC"},
     ## Probed 2026-11-22 by caldav-server-tester.  Radicale 3.9.0
     ## fixed the i;octet collation and If-Match: *; on older
     ## versions configure search.text.case-sensitive and
@@ -1813,6 +1829,8 @@ radicale = {
 ## matrix and test runs are rate limits, including how often a user is allowed
 ## to create a new calendar.  This may break test runs badly.
 nextcloud = {
+    ## Probed 2026-11-30 by caldav-server-tester
+    "freebusy-query.floating": {"support": "quirk", "behaviour": "an all-day event is left out of a range overlapping it in the calendar's time zone only; an event at a floating time is left out of a range overlapping it in the calendar's time zone only"},
     ## Measured with caldav-server-tester, 2026-10-19.
     "save.no-uid-conflict": {"support": "full"},
     'auto-connect.url': {
@@ -1939,6 +1957,8 @@ ecloud = nextcloud | {
 ## zimbra/zcs-foss:latest docker image (Zimbra 8.8, built 2017); upgrades
 ## have been known to bring regressions, hence the version-stamped name.
 zimbra_8_8 = {
+    ## Not probed
+    "freebusy-query.floating": {"support": "unknown"},
     ## Probed 2026-11-22 by caldav-server-tester, on the docker image and on Zimbra 10.1
     "move.overwrite.existing": {"support": "unsupported", "behaviour": "a MOVE with Overwrite: F onto an existing object answered 204, not 412"},
     "move.overwrite.free-name": {"support": "full"},
@@ -2119,6 +2139,9 @@ def __getattr__(name: str) -> Any:
 ## 5.x, hence the version-stamped name - a plain `bedework` would be claiming
 ## far more than we have measured.
 bedework_3_10_3 = {
+    ## Probed 2026-11-30 by caldav-server-tester
+    "create-calendar.opaque": {"support": "unsupported", "behaviour": "a new calendar is created transparent"},
+    "freebusy-query.floating": {"support": "unsupported", "behaviour": "an all-day event is placed in another time zone; an event at a floating time is placed in UTC"},
     ## Probed 2026-11-23 by caldav-server-tester, as for Bedework 5 (see
     ## there).  Its listings lag behind a MOVE, which hid this until the
     ## probe checked with a GET as well.
@@ -2222,6 +2245,8 @@ bedework_3_10_3 = {
 ## deletes calendars, its sync-token and text search behave differently - so
 ## nothing is inherited from that profile.
 bedework_5_0_0 = {
+    ## Not probed
+    "freebusy-query.floating": {"support": "unknown"},
     ## Probed 2026-11-23 by caldav-server-tester.  The MOVE probe sent
     ## Overwrite: F before, and Bedework's 412 to that header (onto a free
     ## name too) passed for an honoured If-Match.
@@ -2269,7 +2294,9 @@ bedework_5_0_0 = {
     ## reported this as 'mkcol-required'.)
     "create-calendar": {"support": "quirk", "behaviour": "empty-207"},
     ## Spelled out so the parent's "quirk" does not bleed down into them.
+    ## create-calendar.opaque isn't probed.
     "create-calendar.auto": {"support": "unsupported"},
+    "create-calendar.opaque": {"support": "unknown"},
     "create-calendar.set-displayname": {"support": "full"},
     "create-calendar.stable-url": {"support": "full"},
     ## Found 2026-11-20 on the docker image: the calendar home's listing
@@ -2408,6 +2435,8 @@ bedework_5_0_0 = {
 }
 
 baikal =  { ## version 0.10.1
+    ## Probed 2026-11-30 by caldav-server-tester
+    "freebusy-query.floating": {"support": "quirk", "behaviour": "an all-day event is left out of a range overlapping it in the calendar's time zone only; an event at a floating time is left out of a range overlapping it in the calendar's time zone only"},
     ## Measured with caldav-server-tester, 2026-10-19.
     "save.no-uid-conflict": {"support": "unsupported", "behaviour": "a second object with the same UID was stored (201)"},
     # Baikal (sabre/dav) delivers iTIP notifications to the attendee inbox AND auto-schedules
@@ -2444,9 +2473,12 @@ baikal =  { ## version 0.10.1
 baikal_old = baikal | {
     'create-calendar': {'support': 'quirk', 'behaviour': 'mkcol-required'},
     'create-calendar.auto': {'support': 'unsupported'}, ## this is the default, but the "quirk" from create-calendar overwrites it.  Hm.
+    'create-calendar.opaque': {'support': 'unknown'}, ## not probed, and it would inherit the "quirk" too
 }
 
 cyrus = {
+    ## Probed 2026-11-30 by caldav-server-tester
+    "freebusy-query.floating": {"support": "unsupported", "behaviour": "an all-day event is placed in UTC"},
     ## Measured with caldav-server-tester, 2026-10-19.
     "save.no-uid-conflict": {"support": "full", "behaviour": "refused with 403 CALDAV:unique-scheduling-object-resource"},
     "search.comp-type.optional": {"support": "full"},
@@ -2564,6 +2596,8 @@ icloud = {
 ## See the synology profile above: Synology Calendar ships a modified DAViCal,
 ## so the two profiles should be kept in sync where the fork has not diverged.
 davical = {
+    ## Probed 2026-11-30 by caldav-server-tester
+    "freebusy-query.floating": {"support": "quirk", "behaviour": "an all-day event is left out of a range overlapping it in the calendar's time zone only; an event at a floating time is left out of a range overlapping it in the calendar's time zone only"},
     ## Probed 2026-10-26 by caldav-server-tester: RFC 4791 section 5.2.3 makes
     ## storing a component type outside the set an error.
     "supported-components.honoured": {"support": "broken", "behaviour": "the restriction is advertised but not enforced: a VTODO-only calendar reports ['VTODO'], and a VEVENT can be saved to it"},
@@ -2836,6 +2870,8 @@ robur = {
 }
 
 posteo = {
+    ## Not probed, and it would inherit the "unsupported" from create-calendar
+    "create-calendar.opaque": {"support": "unknown"},
     ## Measured with caldav-server-tester, 2026-10-19.
     "save.no-uid-conflict": {"support": "unsupported", "behaviour": "a second object with the same UID was stored (201)"},
     'auto-connect.url': {
@@ -2897,6 +2933,8 @@ posteo = {
 ## Davis uses sabre/dav (same backend as Baikal), so hints are similar.
 ## TODO: consolidate, make a sabredav dict and let davis/baikal build on it
 davis = {
+    ## Probed 2026-11-30 by caldav-server-tester
+    "freebusy-query.floating": {"support": "quirk", "behaviour": "an all-day event is left out of a range overlapping it in the calendar's time zone only; an event at a floating time is left out of a range overlapping it in the calendar's time zone only"},
     ## Measured with caldav-server-tester, 2026-10-19.
     "save.no-uid-conflict": {"support": "unsupported", "behaviour": "a second object with the same UID was stored (201)"},
     ## A fresh account comes without a calendar (observed on the docker test server)
@@ -3325,6 +3363,8 @@ gmx = {
 ## OX App Suite CalDAV served at /caldav/ (Apache proxies to /servlet/dav/caldav on port 8009).
 ## The Docker image must be built locally before use (see tests/docker-test-servers/ox/build.sh).
 ox = {
+    ## Not probed
+    "freebusy-query.floating": {"support": "unknown"},
     ## Found by hand 2026-11-22, with com.openexchange.dav on DEBUG: the
     ## tombstone of a deleted RDATE-only event is a series master without a
     ## rule, and EventPostProcessor.doProcessTombstone fails on it for every
