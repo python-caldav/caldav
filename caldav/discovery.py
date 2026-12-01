@@ -38,12 +38,12 @@ See: https://datatracker.ietf.org/doc/html/rfc6764
 
 import logging
 from dataclasses import dataclass
-from typing import Any
 from urllib.parse import urljoin, urlparse
 
 import dns.exception
 import dns.resolver
 
+from caldav.lib import http_blocking
 from caldav.lib.error import DAVError
 
 log = logging.getLogger(__name__)
@@ -266,34 +266,6 @@ def _txt_lookup(domain: str, service_type: str, use_tls: bool = True) -> str | N
     return None
 
 
-def _http_get(url: str, timeout: int, verify: bool) -> Any:
-    """One GET that does not follow redirects, or None if it failed.
-
-    Uses the sync HTTP library when there is one.  An async-only install
-    (an httpx-family library, neither niquests nor requests) uses the async
-    client's library instead: its module-level ``get`` is synchronous, like
-    the rest of discovery.  Ref
-    https://github.com/python-caldav/caldav/issues/860
-    """
-    try:
-        from caldav.lib.http_sync import requests
-    except ImportError:
-        ## Raises an ImportError of its own if there is no async library either.
-        from caldav.async_davclient import httpx
-
-        try:
-            return httpx.get(url, timeout=timeout, verify=verify, follow_redirects=False)
-        except (httpx.HTTPError, httpx.InvalidURL) as e:
-            log.debug(f"Well-known URI lookup failed: {e}")
-            return None
-
-    try:
-        return requests.get(url, timeout=timeout, verify=verify, allow_redirects=False)
-    except requests.exceptions.RequestException as e:
-        log.debug(f"Well-known URI lookup failed: {e}")
-        return None
-
-
 def _well_known_lookup(
     domain: str, service_type: str, timeout: int = 10, ssl_verify_cert: bool = True
 ) -> ServiceInfo | None:
@@ -321,7 +293,9 @@ def _well_known_lookup(
     log.debug(f"Trying well-known URI: {url}")
 
     # We expect a redirect to the actual service URL, so do not follow it
-    response = _http_get(url, timeout=timeout, verify=ssl_verify_cert)
+    response = http_blocking.request(
+        "GET", url, timeout=timeout, verify=ssl_verify_cert, follow_redirects=False
+    )
     if response is None:
         return None
 
