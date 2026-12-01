@@ -9,7 +9,7 @@ import os
 import socket
 from contextlib import contextmanager
 
-from caldav import DAVClient
+from caldav.config import CONNKEYS
 
 from .registry import get_registry
 
@@ -69,7 +69,9 @@ def client_context(server_index: int = 0, server_name: str | None = None):
 
     server.start()
 
-    from caldav.davclient import CONNKEYS
+    ## Here rather than at the top: the rest of caldav.testing also serves
+    ## the async tests, which CI runs on an install with no sync HTTP library.
+    from caldav.davclient import DAVClient
 
     conn_kwargs = {
         k: v

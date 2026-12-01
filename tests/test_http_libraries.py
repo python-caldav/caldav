@@ -50,7 +50,6 @@ needs_an_httpx = pytest.mark.skipif(
 SYNC_MODULES = [
     "caldav.davclient",
     "caldav.requests",
-    "caldav.testing",
 ]
 
 _BLOCK_AND_IMPORT = textwrap.dedent(
@@ -123,6 +122,16 @@ class TestImportWithoutAnyHTTPLibrary:
 
     def test_async_module_explains_itself(self) -> None:
         message = _import_with_libraries_blocked("caldav.async_davclient", ASYNC_CANDIDATES)
+        assert "caldav[niquests]" in message
+        assert DOCS_URL in message
+
+    def test_testing_module_explains_itself(self) -> None:
+        """caldav.testing works with either kind of library, so it fails only
+        when there is none at all - at import, rather than as a test server
+        that never answers its readiness probe."""
+        message = _import_with_libraries_blocked(
+            "caldav.testing", SYNC_CANDIDATES + ASYNC_HTTPX_CANDIDATES
+        )
         assert "caldav[niquests]" in message
         assert DOCS_URL in message
 
@@ -415,6 +424,38 @@ class TestAsyncOnlyInstall:
         result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
         assert result.returncode == 0, (
             "an httpx-only install must be able to do a blocking request:\n"
+            + (result.stderr or result.stdout)
+        )
+
+    def test_async_tests_import(self) -> None:
+        """CI runs the async tests on an httpx-only install, so neither the
+        test support code nor the async test modules may need the sync
+        library just to be imported."""
+        code = textwrap.dedent(
+            """
+            import sys
+
+            class Blocker:
+                def find_spec(self, fullname, path=None, target=None):
+                    if fullname.split(".")[0] in ("niquests", "requests"):
+                        raise ImportError("blocked by the test: " + fullname)
+                    return None
+
+            sys.meta_path.insert(0, Blocker())
+            import caldav.testing
+            import caldav.testing.docker
+            import caldav.testing.helpers
+            import tests.test_async_davclient
+            import tests.test_async_integration
+            print("ok")
+            """
+        )
+        root = pathlib.Path(__file__).parent.parent
+        result = subprocess.run(
+            [sys.executable, "-c", code], capture_output=True, text=True, cwd=root
+        )
+        assert result.returncode == 0, (
+            "the async tests must import without a sync HTTP library:\n"
             + (result.stderr or result.stdout)
         )
 

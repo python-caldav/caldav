@@ -17,6 +17,20 @@ from typing import Any
 log = logging.getLogger(__name__)
 
 
+def require_library() -> None:
+    """Fail now, with the explanatory message, if no HTTP library is installed.
+
+    For callers that would otherwise only find out at their first request -
+    or never, if they swallow its errors.
+
+    :raises ImportError: if neither a sync nor an async library is installed.
+    """
+    try:
+        import caldav.lib.http_sync  # noqa: F401
+    except ImportError:
+        import caldav.async_davclient  # noqa: F401
+
+
 def request(
     method: str,
     url: str,

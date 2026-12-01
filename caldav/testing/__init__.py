@@ -16,8 +16,12 @@ import threading
 import time
 from typing import Any
 
-from caldav.lib.http_sync import requests
+from caldav.lib import http_blocking
 from caldav.testing.selection import get_test_setting
+
+## The readiness probes treat any error as "not up yet", so without this a
+## missing HTTP library would show up as a server that never starts.
+http_blocking.require_library()
 
 # ── Constants ────────────────────────────────────────────────────────────────
 
@@ -142,14 +146,14 @@ class XandikosServer(EmbeddedServer):
 
     def is_accessible(self) -> bool:
         try:
-            response = requests.request(
+            response = http_blocking.request(
                 "PROPFIND",
                 f"http://{self.host}:{self.port}",
                 headers={"Depth": "0", "Content-Type": "application/xml"},
                 data=b'<?xml version="1.0"?><propfind xmlns="DAV:"><prop><resourcetype/></prop></propfind>',
                 timeout=2,
             )
-            return response.status_code in (200, 207, 401, 403, 404)
+            return response is not None and response.status_code in (200, 207, 401, 403, 404)
         except Exception:
             return False
 
@@ -286,11 +290,12 @@ class RadicaleServer(EmbeddedServer):
 
     def is_accessible(self) -> bool:
         try:
-            response = requests.get(
+            response = http_blocking.request(
+                "GET",
                 f"http://{self.host}:{self.port}/{self.username}",
                 timeout=2,
             )
-            return response.status_code in (200, 401, 403, 404)
+            return response is not None and response.status_code in (200, 401, 403, 404)
         except Exception:
             return False
 
@@ -332,9 +337,9 @@ class RadicaleServer(EmbeddedServer):
         # Create the user principal collection (Radicale needs it before MKCALENDAR)
         user_url = f"http://{self.host}:{self.port}/{self.username}/"
         try:
-            r = requests.request("MKCOL", user_url, timeout=5)
-            if r.status_code not in (200, 201, 204, 405):
-                requests.request("MKCOL", user_url.rstrip("/"), timeout=5)
+            r = http_blocking.request("MKCOL", user_url, timeout=5)
+            if r is not None and r.status_code not in (200, 201, 204, 405):
+                http_blocking.request("MKCOL", user_url.rstrip("/"), timeout=5)
         except Exception:
             pass
 
