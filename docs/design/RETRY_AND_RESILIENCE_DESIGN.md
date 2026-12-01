@@ -46,9 +46,17 @@ methods the library actually sends, that leaves only `MKCOL` and
 405 or 409) - see §4.1 for the full method-by-method answer.
 
 **(C) The server answered, with a status saying "not now".**  429, 503, and
-arguably 500/502/504.  This is #620's original subject.  Retrying is safe (the
-server declined to act), but it needs a *sleep*, ideally honouring
-`Retry-After`.
+arguably 500/502/504.  This is #620's original subject.  It needs a *sleep*,
+ideally honouring `Retry-After`.  Retrying 429 and 503 is safe: the server
+declined to act.  500, 502 and 504 are not that certain.  A server may store
+the object and then fail while answering, and a gateway cannot tell whether
+the backend got as far as writing; for a write these are closer to class (B).
+A plain PUT retried after such a success stores the same object again, which
+is harmless (§4.1), but a conditional one (`If-None-Match: *`, `If-Match`,
+`If-Schedule-Tag-Match`) is then refused with 412, and that refusal hides the
+first outcome: https://github.com/python-caldav/caldav/issues/847.  So retrying
+them stays opt-in (§4.2), and a refusal on a retry after a 5xx must not be read
+as "nothing was stored".
 
 423 Locked belongs to this class too.  RFC 4918 section 11.3: "The 423
 (Locked) status code means the source or destination resource of a method is
