@@ -26,9 +26,9 @@ def require_library() -> None:
     :raises ImportError: if neither a sync nor an async library is installed.
     """
     try:
-        import caldav.lib.http_sync  # noqa: F401
+        from caldav.lib.http_sync import requests  # noqa: F401
     except ImportError:
-        import caldav.async_davclient  # noqa: F401
+        from caldav.async_davclient import httpx  # noqa: F401
 
 
 def request(
