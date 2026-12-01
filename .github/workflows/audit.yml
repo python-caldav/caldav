@@ -5,14 +5,11 @@ name: audit
 #
 # This is deliberately *not* wired into the `tests` workflow: a new advisory
 # can be published against an unchanged dependency tree, so the audit is
-# time-triggered rather than change-triggered.  The pull_request trigger is
-# narrowed to the files that can change the dependency tree.
+# time-triggered rather than change-triggered.  There is no pull_request
+# trigger: a PR whose dependency floor is not on PyPI yet made pip-audit's
+# resolver fail, which duplicated the test failures under a misleading
+# "pip-audit" check name, and nothing a PR can add escapes the next weekly run.
 on:
-  pull_request:
-    paths:
-      - pyproject.toml
-      - tox.ini
-      - .github/workflows/audit.yml
   workflow_dispatch:
   schedule:
     # Mondays 04:17 UTC, well clear of the nightly link check (22:03).
