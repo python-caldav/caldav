@@ -7,7 +7,8 @@ to emulate server communication.
 """
 
 import pickle
-from datetime import date, datetime, timedelta, timezone
+import struct
+from datetime import date, datetime, timedelta, timezone, tzinfo
 from typing import Any
 from unittest import mock
 from urllib.parse import urlparse
@@ -22,6 +23,7 @@ from caldav import (
     CalendarObjectResource,
     CalendarSet,
     Event,
+    FreeBusy,
     Journal,
     Principal,
     Todo,
@@ -3610,6 +3612,586 @@ class TestOlsonTzidHint:
         )
         put = self._add_event(MockedDAVClient(""), ical, add_vtimezones=False)
         assert put.icalendar_instance.to_ical() == ical.to_ical()
+
+
+class TestFreeBusyQuery:
+    """Calendar.freebusy_request(), the RFC4791 free-busy-query REPORT (section 7.10)."""
+
+    START = datetime(2026, 10, 12, 10, tzinfo=timezone.utc)
+    END = datetime(2026, 10, 13, 2, tzinfo=timezone.utc)
+    EXACT = {"start": "20261012T100000Z", "end": "20261013T020000Z"}
+    WIDENED = {"start": "20261011T100000Z", "end": "20261014T020000Z"}
+
+    ## An answer as in RFC4791 section 7.10, for the range with a day more on each side
+    ANSWER = """BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Example Corp.//CalDAV Server//EN
+BEGIN:VFREEBUSY
+DTSTAMP:20261001T000000Z
+DTSTART:20261011T100000Z
+DTEND:20261014T020000Z
+{}END:VFREEBUSY
+END:VCALENDAR
+"""
+
+    STANDARD_ANSWER = ANSWER.format("""UID:fb-1
+ORGANIZER:mailto:a@example.com
+FREEBUSY;FBTYPE=BUSY-TENTATIVE:20261013T010000Z/20261013T030000Z
+FREEBUSY:20261011T120000Z/20261011T130000Z,20261012T090000Z/20261012T110000Z
+FREEBUSY:20261012T080000Z/20261012T100000Z
+FREEBUSY:20261012T120000Z/PT1H
+FREEBUSY:20261013T020000Z/20261013T030000Z
+""")
+
+    ## Radicale 3.8.1 for a UTC and a tentative event
+    RADICALE_ANSWER = """BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//PYVOBJECT//NONSGML Version 0.9.9//EN
+BEGIN:VFREEBUSY
+DTSTART:20261012T090000Z
+DTEND:20261012T110000Z
+DTSTAMP:20261001T000000Z
+FBTYPE:BUSY
+END:VFREEBUSY
+BEGIN:VFREEBUSY
+DTSTART:20261012T120000Z
+DTEND:20261012T130000Z
+DTSTAMP:20261001T000000Z
+FBTYPE:BUSY-TENTATIVE
+END:VFREEBUSY
+END:VCALENDAR
+"""
+
+    ## Radicale 3.8.1 when nothing is busy
+    EMPTY_ANSWER = """BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//PYVOBJECT//NONSGML Version 0.9.9//EN
+END:VCALENDAR
+"""
+
+    MULTISTATUS = (
+        '<?xml version="1.0"?>\n<multistatus xmlns="DAV:"><response>'
+        "<href>/cal/a.ics</href></response></multistatus>"
+    )
+
+    RANGE = ["DTSTART:20261012T100000Z", "DTEND:20261013T020000Z"]
+    IN_RANGE = "FREEBUSY:20261012T120000Z/20261012T130000Z"
+    STANDARD_PERIODS = [
+        "FREEBUSY:20261012T100000Z/20261012T110000Z",
+        "FREEBUSY:20261012T120000Z/PT1H",
+        "FREEBUSY;FBTYPE=BUSY-TENTATIVE:20261013T010000Z/20261013T020000Z",
+    ]
+
+    MANY_PERIODS = "FREEBUSY;X-A={}:" + ",".join(["20261012T120000Z/PT1H"] * 100) + "\n"
+
+    ## answers for the wider range that can't be used
+    UNUSABLE = [
+        pytest.param(RADICALE_ANSWER, 200, id="radicale_vfreebusy_per_busy_time"),
+        pytest.param(EMPTY_ANSWER, 200, id="radicale_nothing_busy"),
+        pytest.param(MULTISTATUS, 207, id="radicale_before_3_2_3_multistatus"),
+        pytest.param("", 200, id="empty"),
+        pytest.param("<html><body>Error</body></html>", 200, id="html"),
+        pytest.param(ANSWER.format("FREEBUSY:20261012T110000Z\n"), 200, id="no_period"),
+        pytest.param(ANSWER.format("FREEBUSY;VALUE=TEXT:busy\n"), 200, id="text_value"),
+        pytest.param(
+            ANSWER.format("FREEBUSY;VALUE=DATE-TIME:20261012T110000Z\n"), 200, id="date_time_value"
+        ),
+        pytest.param(
+            ANSWER.replace("20261011T100000Z", "20261012T090000").format(""),
+            200,
+            id="floating_dtstart",
+        ),
+        pytest.param(
+            ANSWER.replace("20261014T020000Z", "20261012T090000Z").format(""),
+            200,
+            id="ends_before_the_range",
+        ),
+        pytest.param(
+            f"BEGIN:VFREEBUSY\nDTSTAMP:20261001T000000Z\n{IN_RANGE}\nEND:VFREEBUSY\n",
+            200,
+            id="vfreebusy_without_vcalendar",
+        ),
+        pytest.param(
+            ANSWER.format("FREEBUSY:20261012T110000/20261012T120000\n"), 200, id="floating_period"
+        ),
+        pytest.param(
+            ANSWER.format("FREEBUSY;TZID=/example.org/Nowhere:20261012T110000/20261012T120000\n"),
+            200,
+            id="unknown_tzid",
+        ),
+        pytest.param(
+            ANSWER.format("FREEBUSY;TZID=Europe:20261012T110000/PT1H\n"),
+            200,
+            id="tzid_that_is_a_directory",
+        ),
+        pytest.param(
+            ANSWER.format(
+                f"BEGIN:VFREEBUSY\nDTSTAMP:20261001T000000Z\n{IN_RANGE}\nEND:VFREEBUSY\n"
+            ),
+            200,
+            id="vfreebusy_in_a_vfreebusy",
+        ),
+        pytest.param(
+            ANSWER.format(f"{IN_RANGE}\n")
+            .replace("BEGIN:VCALENDAR\nVERSION:2.0", "BEGIN:VEVENT\nUID:x")
+            .replace("END:VCALENDAR", "END:VEVENT"),
+            200,
+            id="vfreebusy_in_a_vevent",
+        ),
+        pytest.param(
+            ANSWER.format(MANY_PERIODS.format("a" * 3000)), 200, id="long_parameter_repeated"
+        ),
+        pytest.param(
+            ANSWER.format(f"{IN_RANGE}\nEND:VFREEBUSY\nBEGIN:VEVENT\nUID:x\n")
+            .replace("END:VFREEBUSY\nEND:VCALENDAR", "END:VEVENT\nEND:VCALENDAR")
+            .replace("UID:x\n", "UID:x\n" + MANY_PERIODS.format("a" * 3000)),
+            200,
+            id="long_parameter_repeated_in_a_vevent",
+        ),
+        pytest.param(
+            STANDARD_ANSWER.replace("UID:fb-1", "UID:\udcff"),
+            200,
+            id="not_utf_8",
+        ),
+    ]
+
+    @staticmethod
+    def _response(answer: Exception | tuple[str, int] | str) -> Exception | DAVResponse:
+        if isinstance(answer, Exception):
+            return answer
+        text, status = answer if isinstance(answer, tuple) else (answer, 200)
+        return DAVResponse.from_bytes(text.encode(errors="surrogateescape"), status_code=status)
+
+    def _request(
+        self,
+        mode: str,
+        *answers: Exception | tuple[str, int] | str,
+        start: datetime | date | None = START,
+        end: datetime | date | None = END,
+        **kwargs: Any,
+    ) -> tuple[FreeBusy, list[dict[str, str]]]:
+        """The FreeBusy object, and the ranges the server was asked for"""
+        responses = [self._response(answer) for answer in answers]
+        if mode == "async":
+            from caldav.async_davclient import AsyncDAVClient
+
+            client = AsyncDAVClient(url="https://caldav.example.com/dav/")
+            client.report = mock.AsyncMock(side_effect=responses)
+        else:
+            client = DAVClient(url="https://caldav.example.com/dav/")
+            client.report = mock.Mock(side_effect=responses)
+        calendar = Calendar(client=client, url="https://caldav.example.com/dav/cal/")
+        freebusy = calendar.freebusy_request(start, end, **kwargs)
+        if mode == "async":
+            import asyncio
+
+            freebusy = asyncio.run(freebusy)
+        ranges = []
+        for call in client.report.call_args_list:
+            [time_range] = lxml.etree.fromstring(to_wire(call.args[1])).xpath(
+                "//C:time-range", namespaces={"C": "urn:ietf:params:xml:ns:caldav"}
+            )
+            ranges.append(dict(time_range.attrib))
+        return freebusy, ranges
+
+    @staticmethod
+    def _lines(component: icalendar.Component) -> tuple[list[str], list[str]]:
+        """The FREEBUSY lines in the order they have, and the other
+        properties but DTSTAMP sorted"""
+        lines = [str(line) for line in component.content_lines() if line]
+        return (
+            [line for line in lines if line.startswith("FREEBUSY")],
+            sorted(
+                line
+                for line in lines
+                if not line.startswith(("FREEBUSY", "BEGIN:", "END:", "DTSTAMP"))
+            ),
+        )
+
+    @pytest.fixture(params=["sync", "async"])
+    def mode(self, request: pytest.FixtureRequest) -> str:
+        return request.param
+
+    @pytest.mark.parametrize(
+        ("answer", "periods", "properties"),
+        [
+            pytest.param(
+                STANDARD_ANSWER,
+                STANDARD_PERIODS,
+                ["ORGANIZER:mailto:a@example.com", "UID:fb-1"],
+                id="standard",
+            ),
+            pytest.param(
+                ANSWER.format("FREEBUSY:20261011T120000Z/20261011T130000Z\n"),
+                [],
+                [],
+                id="busy_only_in_the_day_more",
+            ),
+            pytest.param(
+                ANSWER.format("FREEBUSY;TZID=Europe/Berlin:20261012T100000/20261012T130000\n"),
+                ["FREEBUSY:20261012T100000Z/20261012T110000Z"],
+                [],
+                id="zoned_in_utc",
+            ),
+            pytest.param(
+                ANSWER.format("FREEBUSY;TZID=Europe/Berlin:20261011T100000/20261011T110000\n"),
+                [],
+                [],
+                id="zoned_only_in_the_day_more",
+            ),
+            pytest.param(
+                ANSWER.replace("DTEND:20261014T020000Z", "DURATION:P3D").format(IN_RANGE + "\n"),
+                [IN_RANGE],
+                [],
+                id="duration_replaced",
+            ),
+        ],
+    )
+    def test_answer_for_a_day_more_on_each_side_is_cut(
+        self, mode: str, answer: str, periods: list[str], properties: list[str]
+    ) -> None:
+        freebusy, ranges = self._request(mode, answer)
+        assert ranges == [self.WIDENED]
+        [component] = freebusy.icalendar_instance.walk("VFREEBUSY")
+        assert self._lines(component) == (periods, sorted(self.RANGE + properties))
+        assert "DTSTAMP" in component
+        [read] = icalendar.Calendar.from_ical(freebusy.data).walk("VFREEBUSY")
+        assert self._lines(read) == self._lines(component)
+
+    def test_every_vfreebusy_is_cut_and_keeps_its_properties(self, mode: str) -> None:
+        answer = self.ANSWER.format(
+            f"UID:fb-1\nFREEBUSY:20261012T090000Z/20261012T110000Z\nEND:VFREEBUSY\n"
+            f"BEGIN:VFREEBUSY\nDTSTAMP:20261001T000000Z\nUID:fb-2\n{self.IN_RANGE}\n"
+        )
+        freebusy, ranges = self._request(mode, answer)
+        assert ranges == [self.WIDENED]
+        first, second = freebusy.icalendar_instance.walk("VFREEBUSY")
+        assert self._lines(first) == (
+            ["FREEBUSY:20261012T100000Z/20261012T110000Z"],
+            sorted(self.RANGE + ["UID:fb-1"]),
+        )
+        assert self._lines(second) == ([self.IN_RANGE], sorted(self.RANGE + ["UID:fb-2"]))
+
+    @pytest.mark.parametrize(
+        ("start", "end", "time_range", "properties"),
+        [
+            pytest.param(
+                datetime(2026, 10, 12, 12, tzinfo=ZoneInfo("Europe/Berlin")),
+                datetime(2026, 10, 13, 4, tzinfo=ZoneInfo("Europe/Berlin")),
+                WIDENED,
+                RANGE,
+                id="zoned",
+            ),
+            pytest.param(
+                date(2026, 10, 12),
+                date(2026, 10, 13),
+                {"start": "20261011T000000Z", "end": "20261014T000000Z"},
+                ["DTSTART:20261012T000000Z", "DTEND:20261013T000000Z"],
+                id="dates",
+            ),
+            pytest.param(
+                START.replace(microsecond=500000),
+                END.replace(microsecond=500000),
+                WIDENED,
+                RANGE,
+                id="microseconds",
+            ),
+            pytest.param(
+                None,
+                END,
+                {"end": "20261014T020000Z"},
+                ["DTSTART:20261011T100000Z", "DTEND:20261013T020000Z"],
+                id="open_start",
+            ),
+            pytest.param(
+                START,
+                None,
+                {"start": "20261011T100000Z"},
+                ["DTSTART:20261012T100000Z", "DTEND:20261014T020000Z"],
+                id="open_end",
+            ),
+        ],
+    )
+    def test_range_in_utc(
+        self,
+        mode: str,
+        start: datetime | date | None,
+        end: datetime | date | None,
+        time_range: dict[str, str],
+        properties: list[str],
+    ) -> None:
+        freebusy, ranges = self._request(
+            mode, self.ANSWER.format(self.IN_RANGE + "\n"), start=start, end=end
+        )
+        assert ranges == [time_range]
+        [component] = freebusy.icalendar_instance.walk("VFREEBUSY")
+        assert self._lines(component) == ([self.IN_RANGE], sorted(properties))
+        assert freebusy.icalendar_instance == icalendar.Calendar.from_ical(freebusy.data)
+
+    def test_datetime_of_another_class_is_taken_as_the_time_it_is(self, mode: str) -> None:
+        """astimezone() of a pandas.Timestamp needs the time zone"""
+
+        class Timestamp(datetime):
+            def astimezone(self, tz: tzinfo) -> "Timestamp":
+                return super().astimezone(tz)
+
+        freebusy, ranges = self._request(
+            mode,
+            self.STANDARD_ANSWER,
+            start=Timestamp(2026, 10, 12, 10, tzinfo=timezone.utc),
+            end=Timestamp(2026, 10, 13, 2, tzinfo=timezone.utc),
+        )
+        assert ranges == [self.WIDENED]
+        [component] = freebusy.icalendar_instance.walk("VFREEBUSY")
+        assert self._lines(component)[0] == self.STANDARD_PERIODS
+
+    def test_time_range_of_a_time_that_is_no_datetime_is_in_utc(self) -> None:
+        """arrow.Arrow isn't a datetime"""
+
+        class Arrow:
+            def astimezone(self, tz: tzinfo) -> datetime:
+                zone = timezone(timedelta(hours=2))
+                return datetime(2026, 10, 12, 10, 20, 30, tzinfo=zone).astimezone(tz)
+
+        assert cdav.TimeRange(Arrow(), None).attributes["start"] == "20261012T082030Z"
+
+    @pytest.mark.parametrize(
+        "lines",
+        [
+            pytest.param("FREEBUSY;X-A=" + "a" * 3000 + IN_RANGE[8:] + "\n", id="long_parameter"),
+            pytest.param(
+                MANY_PERIODS.replace("X-A={}", "FBTYPE=BUSY-UNAVAILABLE"), id="many_periods"
+            ),
+            pytest.param(
+                "FREEBUSY;FBTYPE=BUSY-UNAVAILABLE;TZID=America/North_Dakota/New_Salem:"
+                + ",".join(["20261012T090000/PT1H"] * 100)
+                + "\n",
+                id="many_periods_with_tzid",
+            ),
+        ],
+    )
+    def test_answer_that_does_not_become_much_longer_is_cut(self, mode: str, lines: str) -> None:
+        _, ranges = self._request(mode, self.ANSWER.format(lines))
+        assert ranges == [self.WIDENED]
+
+    def test_range_up_to_the_last_datetime(self, mode: str) -> None:
+        _, ranges = self._request(
+            mode, self.STANDARD_ANSWER, end=datetime.max.replace(tzinfo=timezone.utc)
+        )
+        assert ranges == [{"start": "20261011T100000Z", "end": "99991231T235959Z"}]
+
+    @pytest.mark.parametrize(("answer", "status"), UNUSABLE)
+    def test_answer_that_cant_be_cut_is_asked_for_again_without_the_day_more(
+        self, mode: str, answer: str, status: int
+    ) -> None:
+        """Busy times out of the range must not leak from the first answer"""
+        freebusy, ranges = self._request(mode, (answer, status), self.STANDARD_ANSWER)
+        assert ranges == [self.WIDENED, self.EXACT]
+        assert freebusy.data == FreeBusy(freebusy.parent, self.STANDARD_ANSWER).data
+
+    @pytest.mark.parametrize(
+        "exception",
+        [
+            error.ResponseError,
+            ValueError,
+            TypeError,
+            AttributeError,
+            OverflowError,
+            OSError,
+            RecursionError,
+            AssertionError,
+            KeyError,
+            IndexError,
+            struct.error,
+        ],
+    )
+    def test_answer_icalendar_fails_on_is_asked_for_again(
+        self, mode: str, exception: type[Exception]
+    ) -> None:
+        """icalendar 6 raises AttributeError for a FREEBUSY period of dates,
+        for example, which icalendar 7 reads"""
+        with mock.patch("caldav.collection.vcal.parse_ical", side_effect=exception("unreadable")):
+            freebusy, ranges = self._request(mode, self.STANDARD_ANSWER, self.STANDARD_ANSWER)
+        assert ranges == [self.WIDENED, self.EXACT]
+        assert freebusy.data == FreeBusy(freebusy.parent, self.STANDARD_ANSWER).data
+
+    @pytest.mark.parametrize(
+        "exception",
+        [
+            error.ResponseError,
+            ValueError,
+            TypeError,
+            AttributeError,
+            OverflowError,
+            OSError,
+            RecursionError,
+            AssertionError,
+            KeyError,
+            IndexError,
+            struct.error,
+        ],
+    )
+    def test_answer_icalendar_cant_write_is_asked_for_again(
+        self, mode: str, exception: type[Exception]
+    ) -> None:
+        """icalendar 7 reads CATEGORIES with VALUE=BINARY, but raises
+        TypeError when it should write them"""
+        with mock.patch.object(icalendar.Calendar, "to_ical", side_effect=exception("unwritable")):
+            freebusy, ranges = self._request(mode, self.STANDARD_ANSWER, self.STANDARD_ANSWER)
+        assert ranges == [self.WIDENED, self.EXACT]
+        assert freebusy.data == FreeBusy(freebusy.parent, self.STANDARD_ANSWER).data
+
+    def test_answer_nested_too_deeply_is_asked_for_again(self, mode: str) -> None:
+        with mock.patch.object(icalendar.Calendar, "walk", side_effect=RecursionError):
+            freebusy, ranges = self._request(mode, self.STANDARD_ANSWER, self.STANDARD_ANSWER)
+        assert ranges == [self.WIDENED, self.EXACT]
+        assert freebusy.data == FreeBusy(freebusy.parent, self.STANDARD_ANSWER).data
+
+    def test_error_from_the_parse_other_than_those_is_raised(self, mode: str) -> None:
+        with mock.patch("caldav.collection.vcal.parse_ical", side_effect=RuntimeError("bug")):
+            with pytest.raises(RuntimeError, match="bug"):
+                self._request(mode, self.STANDARD_ANSWER)
+
+    def test_error_from_the_cut_other_than_valueerror_is_raised(self, mode: str) -> None:
+        with mock.patch("caldav.collection.cut_freebusy", side_effect=TypeError("bug")):
+            with pytest.raises(TypeError, match="bug"):
+                self._request(mode, self.STANDARD_ANSWER)
+
+    @pytest.mark.parametrize("status", [400, 413, 500, 504, 507])
+    def test_failed_query_is_made_again_without_the_day_more(self, mode: str, status: int) -> None:
+        """Radicale answers 400 if an event has max_freebusy_occurrence occurrences or more"""
+        freebusy, ranges = self._request(mode, ("", status), self.STANDARD_ANSWER)
+        assert ranges == [self.WIDENED, self.EXACT]
+        assert freebusy.data == FreeBusy(freebusy.parent, self.STANDARD_ANSWER).data
+
+    def test_query_that_fails_for_exactly_the_range_too_raises(self, mode: str) -> None:
+        with pytest.raises(error.ReportError):
+            self._request(mode, ("", 400), ("", 400))
+
+    def test_missing_calendar_is_asked_for_only_once(self, mode: str) -> None:
+        with pytest.raises(error.NotFoundError):
+            self._request(mode, ("", 404))
+
+    @pytest.mark.parametrize(
+        ("exception", "again"),
+        [
+            *(
+                pytest.param(error.AuthorizationError(preconditions=[tag]), True, id=tag)
+                for tag in (
+                    "{DAV:}number-of-matches-within-limits",
+                    "{urn:ietf:params:xml:ns:caldav}min-date-time",
+                    "{urn:ietf:params:xml:ns:caldav}max-date-time",
+                )
+            ),
+            pytest.param(
+                error.AuthorizationError(
+                    preconditions=[
+                        "{http://sabredav.org/ns}exception",
+                        "{DAV:}number-of-matches-within-limits",
+                    ]
+                ),
+                True,
+                id="sabre_dav",
+            ),
+            pytest.param(
+                error.AuthorizationError(preconditions=["{http://sabredav.org/ns}exception"]),
+                False,
+                id="sabre_dav_forbidden",
+            ),
+            pytest.param(
+                error.AuthorizationError(preconditions=["{DAV:}need-privileges"]),
+                False,
+                id="need_privileges",
+            ),
+            pytest.param(error.AuthorizationError(), False, id="forbidden"),
+            pytest.param(error.RateLimitError(), False, id="rate_limit"),
+            pytest.param(lxml.etree.XMLSyntaxError("", 0, 0, 0), True, id="broken_xml"),
+        ],
+    )
+    def test_error_is_asked_for_again_only_if_the_range_may_be_the_reason(
+        self, mode: str, exception: Exception, again: bool
+    ) -> None:
+        if again:
+            freebusy, ranges = self._request(mode, exception, self.STANDARD_ANSWER)
+            assert ranges == [self.WIDENED, self.EXACT]
+            assert freebusy.data == FreeBusy(freebusy.parent, self.STANDARD_ANSWER).data
+        else:
+            with pytest.raises(type(exception)):
+                self._request(mode, exception)
+
+    def test_rest_of_the_answer_is_kept(self, mode: str) -> None:
+        answer = self.STANDARD_ANSWER.replace(
+            "BEGIN:VFREEBUSY",
+            "METHOD:REPLY\nBEGIN:VEVENT\nUID:x\nDTSTAMP:20261001T000000Z\n"
+            "DTSTART:20261011T100000Z\nEND:VEVENT\nBEGIN:VFREEBUSY",
+        )
+        freebusy, _ = self._request(mode, answer)
+        calendar = icalendar.Calendar.from_ical(freebusy.data)
+        assert calendar["METHOD"] == "REPLY"
+        assert [part.name for part in calendar.subcomponents] == ["VEVENT", "VFREEBUSY"]
+        assert calendar.subcomponents[0]["DTSTART"].to_ical() == b"20261011T100000Z"
+
+    def test_query_is_made_at_depth_1(self, mode: str) -> None:
+        freebusy, _ = self._request(mode, ("", 400), self.STANDARD_ANSWER)
+        report = freebusy.parent.client.report
+        assert [call.args[2] for call in report.call_args_list] == [1, 1]
+
+    def test_answer_is_fixed_before_it_is_read(self, mode: str) -> None:
+        answer = self.ANSWER.format(f"CREATED:00001231T000000Z\n{self.IN_RANGE}\n")
+        freebusy, ranges = self._request(mode, answer)
+        assert ranges == [self.WIDENED]
+        assert "CREATED:19700101T000000Z" in freebusy.data
+
+    @pytest.mark.parametrize(
+        ("answer", "status", "raised"),
+        [
+            pytest.param(
+                MULTISTATUS, 207, error.ResponseError, id="radicale_before_3_2_3_multistatus"
+            ),
+            pytest.param(
+                ANSWER.format("FREEBUSY:20261012T110000Z\n"), 200, ValueError, id="no_period"
+            ),
+        ],
+    )
+    def test_answer_icalendar_cant_read_fails_on_read_as_before(
+        self, mode: str, answer: str, status: int, raised: type[Exception]
+    ) -> None:
+        freebusy, _ = self._request(mode, (answer, status), (answer, status))
+        with pytest.raises(raised):
+            freebusy.icalendar_instance  # noqa: B018
+
+    @pytest.mark.parametrize(
+        ("start", "end", "time_range"),
+        [
+            pytest.param(
+                END, START, {"start": "20261013T020000Z", "end": "20261012T100000Z"}, id="inverted"
+            ),
+            pytest.param(
+                START, START, {"start": "20261012T100000Z", "end": "20261012T100000Z"}, id="empty"
+            ),
+            pytest.param(
+                START.replace(microsecond=200000),
+                START.replace(microsecond=800000),
+                {"start": "20261012T100000Z", "end": "20261012T100000Z"},
+                id="within_a_second",
+            ),
+        ],
+    )
+    def test_range_not_ending_after_its_start_is_sent_and_returned_as_given(
+        self, mode: str, start: datetime, end: datetime, time_range: dict[str, str]
+    ) -> None:
+        freebusy, ranges = self._request(mode, self.STANDARD_ANSWER, start=start, end=end)
+        assert ranges == [time_range]
+        assert freebusy.data == FreeBusy(freebusy.parent, self.STANDARD_ANSWER).data
+
+    def test_without_workarounds_range_is_sent_and_answer_returned_as_given(
+        self, mode: str
+    ) -> None:
+        freebusy, ranges = self._request(
+            mode, self.STANDARD_ANSWER, compatibility_workarounds=False
+        )
+        assert ranges == [self.EXACT]
+        assert freebusy.data == FreeBusy(freebusy.parent, self.STANDARD_ANSWER).data
 
 
 class TestFreeBusyScheduleResponse:

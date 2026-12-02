@@ -30,6 +30,13 @@ from proxy.http.proxy import HttpProxyBasePlugin
 from caldav import get_davclient
 from caldav.testing.search_cache_delay import SearchCacheDelay
 
+from .fixture_helpers import (
+    NEW_YORK_TIMEZONE,
+    REMOVE_CALENDAR_TIMEZONE,
+    busy_times,
+    floating_freebusy_cases,
+    floating_freebusy_events,
+)
 from .test_servers import get_registry
 from .test_servers.config_loader import load_test_server_config
 
@@ -4553,6 +4560,65 @@ END:VCALENDAR"""
         ## Just to improve the code coverage.  This shouldn't raise any errors.
         ## (TODO: move it to some other test)
         e.data = icalendar.Calendar.from_ical(ev2)
+
+    def testFreeBusyRequestCutToRange(self):
+        """The busy times are in UTC, cut to the range and sorted"""
+        self.skip_unless_support("save-load.event")
+        self.skip_unless_support("freebusy-query")
+        c = self._fixCalendar()
+        self._make_opaque(c)
+        day = (datetime.now(timezone.utc) + timedelta(days=2)).replace(
+            hour=0, minute=0, second=0, microsecond=0
+        )
+        c.add_event(
+            uid="fb1",
+            summary="busy",
+            dtstart=day + timedelta(hours=9),
+            dtend=day + timedelta(hours=11),
+        )
+        ## outside the range, but within the day more the server is asked for
+        c.add_event(
+            uid="fb2",
+            summary="busy later",
+            dtstart=day + timedelta(hours=14),
+            dtend=day + timedelta(hours=15),
+        )
+        self._wait_for_search_cache()
+
+        freebusy = c.freebusy_request(day + timedelta(hours=10), day + timedelta(hours=12))
+        [component] = freebusy.icalendar_instance.walk("VFREEBUSY")
+        assert component.decoded("DTSTART") == day + timedelta(hours=10)
+        assert component.decoded("DTEND") == day + timedelta(hours=12)
+        assert busy_times(freebusy) == [(day + timedelta(hours=10), day + timedelta(hours=11))]
+
+    def testFreeBusyRequestFloating(self):
+        """All-day events and floating times are busy in the calendar's time
+        zone, also where the range overlaps them in that time zone only"""
+        self.skip_unless_support("save-load.event")
+        self.skip_unless_support("freebusy-query.floating")
+        c = self._fixCalendar()
+        self._make_opaque(c)
+        c.set_properties([cdav.CalendarTimeZone(NEW_YORK_TIMEZONE)])
+        try:
+            day = date.today() + timedelta(days=2)
+            for ical_data in floating_freebusy_events(day).values():
+                c.add_event(ical_data)
+            self._wait_for_search_cache()
+
+            for start, end, expected in floating_freebusy_cases(day):
+                assert busy_times(c.freebusy_request(start, end)) == expected
+        finally:
+            c.client.proppatch(str(c.url), REMOVE_CALENDAR_TIMEZONE)
+
+    def _make_opaque(self, calendar):
+        if not self.is_supported("create-calendar.default-opaque"):
+            calendar.set_properties([cdav.ScheduleCalendarTransp() + cdav.Opaque()])
+
+    def _wait_for_search_cache(self):
+        ## the free-busy-query is answered from the same lagging index as a search
+        search_cache = SearchCacheDelay.from_features(self.caldav.features)
+        if search_cache:
+            time.sleep(search_cache.delay)
 
     @pytest.mark.filterwarnings("ignore:use `calendar.search:DeprecationWarning")
     def testRecurringDateSearch(self):

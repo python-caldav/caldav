@@ -9,8 +9,10 @@ import asyncio
 import inspect
 import logging
 import time
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import unquote, urlparse
+from zoneinfo import ZoneInfo
 
 from caldav.compatibility_hints import write_delay
 from caldav.lib.error import DAVError, NotFoundError
@@ -623,3 +625,83 @@ def sweep_used_servers() -> None:
     """Sweep every server swept at its first use, at the end of the session."""
     for server_name in sorted(_swept_servers):
         sweep_server(server_name)
+
+
+## America/New_York for CALDAV:calendar-timezone, RFC 4791 section 5.2.2
+NEW_YORK_TIMEZONE = """BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//python-caldav//test suite//EN
+BEGIN:VTIMEZONE
+TZID:America/New_York
+BEGIN:DAYLIGHT
+DTSTART:20070311T020000
+RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU
+TZOFFSETFROM:-0500
+TZOFFSETTO:-0400
+TZNAME:EDT
+END:DAYLIGHT
+BEGIN:STANDARD
+DTSTART:20071104T020000
+RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU
+TZOFFSETFROM:-0400
+TZOFFSETTO:-0500
+TZNAME:EST
+END:STANDARD
+END:VTIMEZONE
+END:VCALENDAR
+"""
+
+NEW_YORK = ZoneInfo("America/New_York")
+
+## A PROPPATCH body, as the test calendars are used again by other tests
+REMOVE_CALENDAR_TIMEZONE = """<?xml version="1.0" encoding="utf-8"?>
+<D:propertyupdate xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
+<D:remove><D:prop><C:calendar-timezone/></D:prop></D:remove>
+</D:propertyupdate>
+"""
+
+
+def floating_freebusy_events(day: date) -> dict[str, str]:
+    """iCalendar for an all-day event on ``day`` and one five days later at
+    20:00 to 21:00 floating time, by UID"""
+    later = day + timedelta(days=5)
+    times = {
+        "fb-allday": f"DTSTART;VALUE=DATE:{day:%Y%m%d}\r\nDTEND;VALUE=DATE:{day + timedelta(days=1):%Y%m%d}\r\n",
+        "fb-floating": f"DTSTART:{later:%Y%m%d}T200000\r\nDTEND:{later:%Y%m%d}T210000\r\n",
+    }
+    return {
+        uid: "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//python-caldav//test suite//EN\r\n"
+        f"BEGIN:VEVENT\r\nUID:{uid}\r\nDTSTAMP:20260101T000000Z\r\nSUMMARY:{uid}\r\n"
+        f"TRANSP:OPAQUE\r\n{value}END:VEVENT\r\nEND:VCALENDAR\r\n"
+        for uid, value in times.items()
+    }
+
+
+def floating_freebusy_cases(
+    day: date,
+) -> list[tuple[datetime, datetime, list[tuple[datetime, datetime]]]]:
+    """Ranges that the events of :func:`floating_freebusy_events` overlap in
+    New York time only, with the busy times in the range"""
+    utc = timezone.utc
+    midnight = datetime(day.year, day.month, day.day, tzinfo=utc) + timedelta(days=1)
+    later = day + timedelta(days=5)
+    start, end = (
+        datetime(later.year, later.month, later.day, hour, tzinfo=NEW_YORK).astimezone(utc)
+        for hour in (20, 21)
+    )
+    evening = datetime(later.year, later.month, later.day, tzinfo=utc) + timedelta(days=1)
+    return [
+        (midnight, midnight + timedelta(hours=3), [(midnight, midnight + timedelta(hours=3))]),
+        (evening, evening + timedelta(hours=6), [(start, end)]),
+    ]
+
+
+def busy_times(freebusy: Any) -> list[tuple[datetime, datetime]]:
+    """The busy times of the one VFREEBUSY in a free-busy answer, in order"""
+    [component] = freebusy.icalendar_instance.walk("VFREEBUSY")
+    value = component.get("FREEBUSY", [])
+    periods = value if isinstance(value, list) else [value]
+    return [
+        (period.start, period.start + period.duration if period.by_duration else period.end)
+        for period in periods
+    ]

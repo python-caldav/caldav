@@ -1277,3 +1277,24 @@ class TestCalendarCreationRateLimit:
 
     def test_absent_on_a_server_without_one(self) -> None:
         assert self.KEY not in FeatureSet(ch.baikal).is_supported("rate-limit", dict)
+
+
+class TestDefaultOpaqueObservation:
+    """create-calendar.default-opaque is an observation below the
+    server-feature create-calendar: a profile that sets create-calendar
+    would have its support level answer for the observation, so such a
+    profile spells the observation out."""
+
+    def test_every_profile_setting_create_calendar_spells_it_out(self) -> None:
+        for name, profile in _profiles().items():
+            if "create-calendar" in profile:
+                assert "create-calendar.default-opaque" in profile, name
+
+    @pytest.mark.parametrize("name", ["posteo", "gmx", "bedework_5_0_0", "baikal_old"])
+    def test_the_observation_is_a_bool(self, name: str) -> None:
+        assert FeatureSet(getattr(ch, name)).is_supported(
+            "create-calendar.default-opaque", dict
+        ) in (
+            {"value": True},
+            {"value": False},
+        )
