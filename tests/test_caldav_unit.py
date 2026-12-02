@@ -2342,6 +2342,49 @@ END:VCALENDAR"""
             "https://p49-caldav.example.com:443/123/calendars/cal/event.ics"
         ]
 
+    def testGetCalendarsMultipleHomeSets(self):
+        """RFC 4791 section 6.2.1 allows several hrefs in calendar-home-set;
+        get_calendars() lists the calendars under each of them,
+        ref https://github.com/python-caldav/caldav/issues/888"""
+        from .multi_home_set_fixtures import (
+            MULTI_HOME_EXPECTED_CALENDARS,
+            MULTI_HOME_EXPECTED_REQUESTS,
+            MULTI_HOME_PRINCIPAL_URL,
+            MULTI_HOME_ROOT,
+            canonical,
+            multi_home_propfind_xml,
+        )
+
+        client = DAVClient(url=MULTI_HOME_ROOT)
+        requested = []
+
+        def fake_request(url, *largs, **kwargs):
+            requested.append(str(url))
+            return MockedDAVResponse(multi_home_propfind_xml(url))
+
+        client.request = fake_request
+        principal = Principal(client=client, url=MULTI_HOME_PRINCIPAL_URL)
+        calendars = client.get_calendars(principal)
+        assert canonical(c.url for c in calendars) == canonical(MULTI_HOME_EXPECTED_CALENDARS)
+        assert canonical(requested) == canonical(MULTI_HOME_EXPECTED_REQUESTS)
+
+    def testCalendarHomeSetMultipleHrefs(self):
+        """Principal.calendar_home_set is the user's own home - the first
+        href - when the server lists several, ref
+        https://github.com/python-caldav/caldav/issues/888"""
+        from .multi_home_set_fixtures import (
+            MULTI_HOME_OWN_HOME_URL,
+            MULTI_HOME_PRINCIPAL_URL,
+            MULTI_HOME_ROOT,
+            canonical,
+            multi_home_propfind_xml,
+        )
+
+        client = DAVClient(url=MULTI_HOME_ROOT)
+        client.request = lambda url, *a, **kw: MockedDAVResponse(multi_home_propfind_xml(url))
+        principal = Principal(client=client, url=MULTI_HOME_PRINCIPAL_URL)
+        assert canonical([principal.calendar_home_set.url]) == canonical([MULTI_HOME_OWN_HOME_URL])
+
     def testGetCalendarsOnOtherHost(self):
         """client.get_calendars() takes the calendar-home-set without the
         Principal setter, and must relocate the client root the same way,

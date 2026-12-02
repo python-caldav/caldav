@@ -1853,6 +1853,58 @@ class TestAsyncPrincipalCalendar:
                 await principal.calendar(name="Wanted")
 
 
+class TestAsyncGetCalendarsMultipleHomeSets:
+    """Async twin of the sync tests of a calendar-home-set with several
+    hrefs, ref https://github.com/python-caldav/caldav/issues/888"""
+
+    @staticmethod
+    def _client():
+        from .multi_home_set_fixtures import MULTI_HOME_ROOT, multi_home_propfind_xml
+
+        client = AsyncDAVClient(url=MULTI_HOME_ROOT)
+        client.requests = []
+
+        async def fake_request(url, method="GET", body="", headers=None):
+            client.requests.append(str(url))
+            xml = multi_home_propfind_xml(url)
+            return DAVResponse(create_mock_response(xml.encode(), status_code=207))
+
+        client.request = fake_request
+        return client
+
+    @pytest.mark.asyncio
+    async def test_get_calendars_lists_every_home(self) -> None:
+        from caldav.collection import Principal
+
+        from .multi_home_set_fixtures import (
+            MULTI_HOME_EXPECTED_CALENDARS,
+            MULTI_HOME_EXPECTED_REQUESTS,
+            MULTI_HOME_PRINCIPAL_URL,
+            canonical,
+        )
+
+        client = self._client()
+        principal = Principal(client=client, url=MULTI_HOME_PRINCIPAL_URL)
+        calendars = await client.get_calendars(principal)
+        assert canonical(c.url for c in calendars) == canonical(MULTI_HOME_EXPECTED_CALENDARS)
+        assert canonical(client.requests) == canonical(MULTI_HOME_EXPECTED_REQUESTS)
+
+    @pytest.mark.asyncio
+    async def test_calendar_home_set_is_own_home(self) -> None:
+        from caldav.collection import Principal
+
+        from .multi_home_set_fixtures import (
+            MULTI_HOME_OWN_HOME_URL,
+            MULTI_HOME_PRINCIPAL_URL,
+            canonical,
+        )
+
+        client = self._client()
+        principal = Principal(client=client, url=MULTI_HOME_PRINCIPAL_URL)
+        home_set = await principal._async_get_calendar_home_set()
+        assert canonical([home_set.url]) == canonical([MULTI_HOME_OWN_HOME_URL])
+
+
 class TestAsyncGetCalendarsWithoutHomeSet:
     """Async twin of the sync no-calendar-home-set discovery tests."""
 
