@@ -52,7 +52,9 @@ declined to act.  500, 502 and 504 are not that certain.  A server may store
 the object and then fail while answering, and a gateway cannot tell whether
 the backend got as far as writing; for a write these are closer to class (B).
 A plain PUT retried after such a success stores the same object again, which
-is harmless (§4.1), but a conditional one (`If-None-Match: *`, `If-Match`,
+is usually harmless (§4.1) - unless another client wrote the object in
+between, or a scheduling server sends the organizer's iTIP messages again -
+but a conditional one (`If-None-Match: *`, `If-Match`,
 `If-Schedule-Tag-Match`) is then refused with 412, and that refusal hides the
 first outcome: https://github.com/python-caldav/caldav/issues/847.  So retrying
 them stays opt-in (§4.2), and a refusal on a retry after a 5xx must not be read
