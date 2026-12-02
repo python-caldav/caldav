@@ -825,7 +825,8 @@ def get_calendars(**kwargs) -> list["Calendar"]:
         config_section: Section name in config file.
         testconfig: Whether to use test server configuration.
         environment: Whether to read from environment variables (default: True).
-        name: Name of test server to use (for testconfig).
+        name: In test mode, the test server to use; otherwise the config
+            section (same as config_section).
         raise_errors: If True, raise exceptions on errors; if False, log and skip.
         **config_data: Connection parameters (url, username, password, etc.)
 

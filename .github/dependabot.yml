@@ -1,0 +1,42 @@
+---
+# Dependabot *version* updates.  Security updates are switched on in the
+# repository settings; they also take the shared options below, such as
+# the commit-message prefix, but not the groups, which only apply to
+# version updates.
+#
+# Kept quiet on purpose: monthly, one grouped PR per ecosystem, and a
+# cooldown so a release has been out for a week before it is proposed.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 2
+    commit-message:
+      prefix: ci
+    groups:
+      github-actions:
+        patterns: ["*"]
+
+  # caldav is a library: users resolve their own environments, and most
+  # requirements in pyproject.toml are open-ended, so there is little to
+  # update.  "widen" only touches a requirement a new release falls outside
+  # of (today the `<2` cap on icalendar-searcher), and then extends the
+  # range instead of raising the floor, which would drop support for older
+  # releases without need.
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    versioning-strategy: widen
+    open-pull-requests-limit: 2
+    commit-message:
+      prefix: chore
+    groups:
+      python-dependencies:
+        patterns: ["*"]
