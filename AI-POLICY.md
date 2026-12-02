@@ -1,51 +1,35 @@
-# Policy on usage of Artificial Intelligence and other tools
+# New policy on usage of Artificial Intelligence and other tools
+
+This project receives funding from [NLnet](https://nlnet.nl/), and has
+done so since before NLnet introduced a GenAI policy.  Now NLnet has published a [Version
+2.0](https://nlnet.nl/foundation/policies/generativeAI/2.0/) of their policy.
+
+**Starting from 2026-12-04 I will adhere to this policy and stop allowing AI-generated contributions to this project**.  One exception: if you're struck by a serious bug and have a PR that solves the problem for you, I will consider merging it.
+
+This policy will be evaluated in February.  I do believe that AI-generation has been useful to this project.  It may be that it's better for the project to forego the funding and keep vibing on - but I will decide on that later.
+
+# Old policy on usage of Artificial Intelligence and other tools
+
+This policy applies until 2026-12-04, and possibly after an evaluation in 2027-02.
 
 ## Read this first
 
-The most important rule: be honest and inform about it!  The
-second-most important rule: YOU should add value to the project.  That
-value may be to find and reproduce a bug and verify that an
-AI-generated fix solves the issue.
+The most important rules:
 
-If you ask the AI to "find some low-hanging fruit in the issue tracker
-and generate a PR", then you're not adding value to the project.  The
-maintainer can probably do that himself, with a better overview of
-what needs to be prioritized.  Reviewing an AI-generated PR often
-takes the maintainer more effort than doing the work directly.
+1. You should (as a human) **write some sentences about why it's important for you** to get the PR approved.
+2. **Be honest and inform about AI-usage.**
+3. YOU should add value to the project.  That value may be to find and
+   reproduce a bug and verify that an AI-generated fix solves the issue.
 
-Keep a log of the prompts and/or commands used - this should be
-included verbatim in the git commits as long as it's possible
+**Prompts should be included verbatim in the git commits** as long as it's possible
 without making the messages too messy.  When relevant, chat-output may
-also need to be included or paraphrased.  The `docs/design`-folder can
-be used for dumping AI-generated design documents, code reviews,
-prompts that are too large for being included in the commit message,
-etc.
+also need to be included.  If that doesn't work out, then at least deliver the prompts paraphrased.
+
+The `docs/design`-folder can be used for dumping AI-generated design documents, code reviews, prompts that are too large for being included in the commit message, etc.
 
 If you think the rest of the document is too long to read, at least
 ask the AI to ensure the policy is followed.  "YOU" in this
 document means the human, not the AI.
-
-## NLnet funding and its GenAI policy
-
-This project receives funding from [NLnet](https://nlnet.nl/), and has
-done so since before NLnet introduced a GenAI policy.  The project is
-currently committed to [version
-1.1](https://nlnet.nl/foundation/policies/generativeAI/1.1/) of that
-policy, which allows GenAI-assisted work as long as it is disclosed and
-logged, and this document is written to fit it.  [Version
-2.0](https://nlnet.nl/foundation/policies/generativeAI/2.0/) of
-2026-10-20 only allows GenAI to be used in a read-only manner (code
-review, for instance), and NLnet wants it adopted.  This document will
-have to be revised if the project continues to receive NLnet funding.
-Until that is settled, the rules below apply to all contributions.
-
-The priority is to deliver a good, feature-complete, easy-to-use and
-bug-free library that stays compatible with as many servers as possible.
-NLnet funding makes it possible for me to prioritize this, and spend
-some hours a week rather than some hours a month on this project.
-However, as the AI-models keep improving it may be questioned whether a
-few hours a month of unfunded "vibe engineering" is of higher
-value than a few hours a week of funded manual human labour.
 
 ## Transparency matters
 
@@ -145,7 +129,7 @@ Before I started to use the AI, I was aiming for "logical" commits containing in
 
 ## Future plans of GenAI-usage
 
-I do want to go back to the old ways for doing the "core development tasks" - new features and complex refactoring.  If nothing else, it's important for maintaining my brain cells, coding skills and making sure all the changes stick to my memory.  The new policy is that GenAI-tools should be used mainly for improving quality, not speeding up the development.  However, as my brain apparently has continued rotting due to extensive AI-usage, combined with improved models, I haven't been able to get back to "the old ways".
+I do want to go back to the old ways for doing the "core development tasks" - new features and complex refactoring.  If nothing else, it's important for maintaining my brain cells, coding skills and making sure all the changes stick to my memory.  My own policy is that GenAI-tools should be used mainly for improving quality, not speeding up the development.  However, as my brain apparently has continued rotting due to extensive AI-usage, combined with improved models, I haven't been able to get back to "the old ways".
 
 GenAI is very well suited for certain tasks, particularly anything that is either "mundane and tedious" or unrelated to "the working end" of the library.  Examples:
 
