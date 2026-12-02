@@ -5351,6 +5351,77 @@ class TestGetAllFileConnectionParams:
         }
 
 
+class TestNameOutsideTestMode:
+    """Without test mode, ``name=`` picks a config section.
+
+    It used to be read only in test mode and dropped otherwise, so
+    get_davclient(name="bedework3") quietly connected to the default
+    section: a personal server, where the caller meant a test server."""
+
+    CONFIG = {
+        "default": {"caldav_url": "https://personal.example.com/"},
+        "work": {"caldav_url": "https://work.example.com/"},
+    }
+
+    def _config_file(self, tmp_path):
+        import json
+
+        config_file = tmp_path / "calendar.conf"
+        config_file.write_text(json.dumps(self.CONFIG))
+        return str(config_file)
+
+    def _params(self, tmp_path, **kwargs):
+        from caldav.config import get_connection_params
+
+        return get_connection_params(
+            config_file=self._config_file(tmp_path), environment=False, **kwargs
+        )
+
+    def test_name_selects_section(self, tmp_path):
+        params = self._params(tmp_path, name="work")
+        assert params["url"] == "https://work.example.com/"
+
+    def test_unknown_name_raises(self, tmp_path):
+        from calendaring_config import ConfigError
+
+        with pytest.raises(ConfigError):
+            self._params(tmp_path, name="bedework3")
+
+    def test_config_section_wins_over_name(self, tmp_path):
+        """caldav-server-tester passes --name as a label beside
+        --config-section; the section decides."""
+        params = self._params(tmp_path, name="label", config_section="work")
+        assert params["url"] == "https://work.example.com/"
+
+    def test_get_davclient(self, tmp_path):
+        from caldav import get_davclient
+
+        client = get_davclient(
+            config_file=self._config_file(tmp_path), environment=False, name="work"
+        )
+        assert str(client.url) == "https://work.example.com/"
+
+    def test_get_calendars_targets(self, tmp_path):
+        """get_calendars() reads the file through its own path."""
+        from caldav import DAVClient
+        from caldav.base_client import _get_calendars_targets
+
+        targets = _get_calendars_targets(
+            DAVClient, config_file=self._config_file(tmp_path), environment=False, name="work"
+        )
+        assert [str(client.url) for client, _, _ in targets] == ["https://work.example.com/"]
+
+    def test_caldav_url_outranks_name(self, tmp_path, monkeypatch):
+        """As for config_section=, a CALDAV_URL replaces the config file,
+        so name= has no say then.  Documented, not wanted."""
+        from caldav.config import get_connection_params
+
+        monkeypatch.delenv("PYTHON_CALDAV_USE_TEST_SERVER", raising=False)
+        monkeypatch.setenv("CALDAV_URL", "https://env.example.com/")
+        params = get_connection_params(config_file=self._config_file(tmp_path), name="nonexistent")
+        assert params["url"] == "https://env.example.com/"
+
+
 class TestExplicitParamsMerge:
     """get_connection_params explicit kwargs must be merged with env/file config.
 

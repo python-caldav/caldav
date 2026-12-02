@@ -192,6 +192,21 @@ _DEPRECATED_TEST_KEYS = {
 }
 
 
+def _test_mode(testconfig: bool, environment: bool) -> bool:
+    return bool(testconfig or (environment and os.environ.get("PYTHON_CALDAV_USE_TEST_SERVER")))
+
+
+def _section_for(
+    config_section: str | None, name: str | None, testconfig: bool, environment: bool
+) -> str | None:
+    """The config section to read.  Outside test mode, ``name`` stands in
+    for a missing ``config_section``: dropping it would quietly connect to
+    the default section - often a personal server."""
+    if config_section is None and not _test_mode(testconfig, environment):
+        return name
+    return config_section
+
+
 def get_connection_params(
     check_config_file: bool = True,
     config_file: str | None = None,
@@ -230,7 +245,12 @@ def get_connection_params(
         config_section: Section name in config file (default: "default")
         testconfig: Whether to use test server configuration
         environment: Whether to read from environment variables
-        name: Name of test server/config section to use (for testconfig)
+        name: In test mode, the test server to use.  Otherwise the config
+            section, unless ``config_section`` is given: a section that does
+            not exist raises ``calendaring_config.ConfigError`` rather than
+            falling back to the default one.  As with ``config_section``, a
+            ``CALDAV_URL`` in the environment replaces the config file, and
+            the section is not read then.
         **explicit_params: Explicit connection parameters
 
     Returns:
@@ -257,7 +277,7 @@ def get_connection_params(
         return explicit_conn
 
     # 2. Test server configuration
-    if testconfig or (environment and os.environ.get("PYTHON_CALDAV_USE_TEST_SERVER")):
+    if _test_mode(testconfig, environment):
         from caldav.testing import selection
 
         conn = selection._get_test_server_config(name, environment, config_file)
@@ -273,6 +293,8 @@ def get_connection_params(
             "Add 'test_allowed: true' to a config section to enable it for testing."
         )
         return None
+
+    config_section = _section_for(config_section, name, testconfig, environment)
 
     # 3./4. Environment variables (CALDAV_*), then the config file, through
     # calendaring-config: a CALDAV_URL replaces the file, other CALDAV_*

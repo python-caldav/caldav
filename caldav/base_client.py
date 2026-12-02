@@ -1198,7 +1198,8 @@ def get_calendars(
             Supports ``*``, meta-sections, and glob patterns.
         testconfig: Whether to use test server configuration.
         environment: Whether to read from environment variables (default: True).
-        name: Name of test server to use (for testconfig).
+        name: In test mode, the test server to use; otherwise the config
+            section (same as config_section).
         raise_errors: If True, raise exceptions on errors; if False, log and skip.
         **config_data: Explicit connection parameters (url, username, password, …).
 
@@ -1296,7 +1297,9 @@ def _get_calendars_targets(
     # The file and section variables (CALENDARING_CONFIG_*, CALDAV_CONFIG_*)
     # are read by calendaring-config when environment is set
     all_params = _config.get_all_file_connection_params(
-        config_file, config_section, environment=environment
+        config_file,
+        _config._section_for(config_section, name, testconfig, environment),
+        environment=environment,
     )
 
     if not all_params:
@@ -1348,7 +1351,8 @@ def get_davclient(
         config_section: Section name in config file (default: "default").
         testconfig: Whether to use test server configuration.
         environment: Whether to read from environment variables (default: True).
-        name: Name of test server to use (for testconfig).
+        name: In test mode, the test server to use; otherwise the config
+            section (same as config_section).
         **config_data: Explicit connection parameters passed to client constructor.
             Common parameters include:
             - url: CalDAV server URL, domain, or email address
