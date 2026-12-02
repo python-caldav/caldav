@@ -11,7 +11,7 @@ from typing import Any
 from urllib.parse import quote
 
 from caldav import compatibility_hints
-from caldav.lib.http_sync import requests
+from caldav.lib import http_blocking
 
 from .base import DEFAULT_HTTP_TIMEOUT, DockerTestServer
 from .registry import register_server_class
@@ -93,8 +93,8 @@ class NextcloudTestServer(DockerTestServer):
     def is_accessible(self) -> bool:
         """Check if Nextcloud is accessible."""
         try:
-            response = requests.get(f"{self.url}/", timeout=DEFAULT_HTTP_TIMEOUT)
-            return response.status_code in (200, 207, 401, 403, 404)
+            response = http_blocking.request("GET", f"{self.url}/", timeout=DEFAULT_HTTP_TIMEOUT)
+            return response is not None and response.status_code in (200, 207, 401, 403, 404)
         except Exception:
             return False
 
@@ -145,12 +145,12 @@ class CyrusTestServer(DockerTestServer):
     def is_accessible(self) -> bool:
         """Check if Cyrus is accessible using PROPFIND."""
         try:
-            response = requests.request(
+            response = http_blocking.request(
                 "PROPFIND",
                 f"http://{self.host}:{self.port}/dav/",
                 timeout=DEFAULT_HTTP_TIMEOUT,
             )
-            return response.status_code in (200, 207, 401, 403, 404)
+            return response is not None and response.status_code in (200, 207, 401, 403, 404)
         except Exception:
             return False
 
@@ -194,12 +194,12 @@ class SOGoTestServer(DockerTestServer):
     def is_accessible(self) -> bool:
         """Check if SOGo is accessible using PROPFIND."""
         try:
-            response = requests.request(
+            response = http_blocking.request(
                 "PROPFIND",
                 f"http://{self.host}:{self.port}/SOGo/",
                 timeout=DEFAULT_HTTP_TIMEOUT,
             )
-            return response.status_code in (200, 207, 401, 403, 404)
+            return response is not None and response.status_code in (200, 207, 401, 403, 404)
         except Exception:
             return False
 
@@ -236,12 +236,12 @@ class Bedework3TestServer(DockerTestServer):
     def is_accessible(self) -> bool:
         """Check if Bedework is accessible using PROPFIND."""
         try:
-            response = requests.request(
+            response = http_blocking.request(
                 "PROPFIND",
                 f"http://{self.host}:{self.port}/ucaldav/",
                 timeout=DEFAULT_HTTP_TIMEOUT,
             )
-            return response.status_code in (200, 207, 401, 403, 404)
+            return response is not None and response.status_code in (200, 207, 401, 403, 404)
         except Exception:
             return False
 
@@ -280,12 +280,12 @@ class BedeworkTestServer(DockerTestServer):
     def is_accessible(self) -> bool:
         """Check if Bedework is accessible using PROPFIND."""
         try:
-            response = requests.request(
+            response = http_blocking.request(
                 "PROPFIND",
                 f"http://{self.host}:{self.port}/ucaldav/",
                 timeout=DEFAULT_HTTP_TIMEOUT,
             )
-            return response.status_code in (200, 207, 401, 403, 404)
+            return response is not None and response.status_code in (200, 207, 401, 403, 404)
         except Exception:
             return False
 
@@ -332,12 +332,12 @@ class DavicalTestServer(DockerTestServer):
     def is_accessible(self) -> bool:
         """Check if DAViCal is accessible."""
         try:
-            response = requests.request(
+            response = http_blocking.request(
                 "PROPFIND",
                 f"http://{self.host}:{self.port}/caldav.php/",
                 timeout=DEFAULT_HTTP_TIMEOUT,
             )
-            return response.status_code in (200, 207, 401, 403, 404)
+            return response is not None and response.status_code in (200, 207, 401, 403, 404)
         except Exception:
             return False
 
@@ -467,12 +467,13 @@ class ZimbraTestServer(DockerTestServer):
         try:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore", category=Warning)
-                response = requests.get(
+                response = http_blocking.request(
+                    "GET",
                     f"https://{self.host}:{self.port}/",
                     timeout=DEFAULT_HTTP_TIMEOUT,
                     verify=False,
                 )
-            return response.status_code in (200, 301, 302, 401, 403, 404)
+            return response is not None and response.status_code in (200, 301, 302, 401, 403, 404)
         except Exception:
             return False
 
@@ -567,12 +568,12 @@ class OxTestServer(DockerTestServer):
     def is_accessible(self) -> bool:
         """Check if OX CalDAV is accessible."""
         try:
-            response = requests.request(
+            response = http_blocking.request(
                 "PROPFIND",
                 self.url,
                 timeout=DEFAULT_HTTP_TIMEOUT,
             )
-            return response.status_code in (200, 207, 401, 403)
+            return response is not None and response.status_code in (200, 207, 401, 403)
         except Exception:
             return False
 

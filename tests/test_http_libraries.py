@@ -50,7 +50,6 @@ needs_an_httpx = pytest.mark.skipif(
 SYNC_MODULES = [
     "caldav.davclient",
     "caldav.requests",
-    "caldav.testing",
 ]
 
 _BLOCK_AND_IMPORT = textwrap.dedent(
@@ -123,6 +122,16 @@ class TestImportWithoutAnyHTTPLibrary:
 
     def test_async_module_explains_itself(self) -> None:
         message = _import_with_libraries_blocked("caldav.async_davclient", ASYNC_CANDIDATES)
+        assert "caldav[niquests]" in message
+        assert DOCS_URL in message
+
+    def test_testing_module_explains_itself(self) -> None:
+        """caldav.testing works with either kind of library, so it fails only
+        when there is none at all - at import, rather than as a test server
+        that never answers its readiness probe."""
+        message = _import_with_libraries_blocked(
+            "caldav.testing", SYNC_CANDIDATES + ASYNC_HTTPX_CANDIDATES
+        )
         assert "caldav[niquests]" in message
         assert DOCS_URL in message
 
@@ -310,14 +319,15 @@ class TestAsyncOnlyInstall:
                 status_code = 301
                 headers = {"Location": "https://dav.example.com/caldav/"}
 
-            def fake_get(url, **kwargs):
-                calls.append((url, kwargs))
+            def fake_request(method, url, **kwargs):
+                calls.append((method, url, kwargs))
                 return Redirect()
 
-            caldav.async_davclient.httpx.get = fake_get
+            caldav.async_davclient.httpx.request = fake_request
             info = _well_known_lookup("example.com", "caldav")
             assert calls, "the httpx-family library was not used"
-            url, kwargs = calls[0]
+            method, url, kwargs = calls[0]
+            assert method == "GET", method
             assert url == "https://example.com/.well-known/caldav", url
             assert kwargs.get("follow_redirects") is False, kwargs
             assert kwargs.get("verify") is True, kwargs
@@ -349,10 +359,10 @@ class TestAsyncOnlyInstall:
 
             httpx = caldav.async_davclient.httpx
             for error in (httpx.ConnectError("refused"), httpx.InvalidURL("bad")):
-                def failing_get(url, error=error, **kwargs):
+                def failing_request(method, url, error=error, **kwargs):
                     raise error
 
-                httpx.get = failing_get
+                httpx.request = failing_request
                 assert _well_known_lookup("example.com", "caldav") is None, error
             print("ok")
             """
@@ -360,6 +370,92 @@ class TestAsyncOnlyInstall:
         result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
         assert result.returncode == 0, (
             "a failed well-known request must mean no result, not an exception:\n"
+            + (result.stderr or result.stdout)
+        )
+
+    def test_blocking_request_works(self) -> None:
+        """The one-off requests outside the clients (RFC 6764 discovery, the
+        test servers' readiness probes) fall back to the httpx family."""
+        code = textwrap.dedent(
+            """
+            import sys
+
+            class Blocker:
+                def find_spec(self, fullname, path=None, target=None):
+                    if fullname.split(".")[0] in ("niquests", "requests"):
+                        raise ImportError("blocked by the test: " + fullname)
+                    return None
+
+            sys.meta_path.insert(0, Blocker())
+            import socket
+            import threading
+            from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+            from caldav.lib.http_blocking import request
+
+            class Handler(BaseHTTPRequestHandler):
+                def do_PROPFIND(self):
+                    body = self.rfile.read(int(self.headers["Content-Length"]))
+                    assert body == b"<propfind/>", body
+                    assert self.headers["Depth"] == "0", self.headers
+                    self.send_response(207)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+
+                def log_message(self, *args):
+                    pass
+
+            server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            url = "http://127.0.0.1:%d/" % server.server_port
+            response = request(
+                "PROPFIND", url, headers={"Depth": "0"}, data=b"<propfind/>", timeout=5
+            )
+            assert response is not None and response.status_code == 207, response
+            server.shutdown()
+
+            with socket.socket() as s:
+                s.bind(("127.0.0.1", 0))
+                closed = s.getsockname()[1]
+            assert request("GET", "http://127.0.0.1:%d/" % closed, timeout=5) is None
+            print("ok")
+            """
+        )
+        result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+        assert result.returncode == 0, (
+            "an httpx-only install must be able to do a blocking request:\n"
+            + (result.stderr or result.stdout)
+        )
+
+    def test_async_tests_import(self) -> None:
+        """CI runs the async tests on an httpx-only install, so neither the
+        test support code nor the async test modules may need the sync
+        library just to be imported."""
+        code = textwrap.dedent(
+            """
+            import sys
+
+            class Blocker:
+                def find_spec(self, fullname, path=None, target=None):
+                    if fullname.split(".")[0] in ("niquests", "requests"):
+                        raise ImportError("blocked by the test: " + fullname)
+                    return None
+
+            sys.meta_path.insert(0, Blocker())
+            import caldav.testing
+            import caldav.testing.docker
+            import caldav.testing.helpers
+            import tests.test_async_davclient
+            import tests.test_async_integration
+            print("ok")
+            """
+        )
+        root = pathlib.Path(__file__).parent.parent
+        result = subprocess.run(
+            [sys.executable, "-c", code], capture_output=True, text=True, cwd=root
+        )
+        assert result.returncode == 0, (
+            "the async tests must import without a sync HTTP library:\n"
             + (result.stderr or result.stdout)
         )
 
@@ -393,6 +489,38 @@ class TestBackwardCompatibleReExports:
         from caldav.lib.http_sync import Response as SharedResponse
 
         assert Response is SharedResponse
+
+
+@needs_sync_library
+class TestBlockingRequestWithSyncLibrary:
+    """http_blocking.request() on niquests or requests.  The httpx-family
+    path is covered in TestAsyncOnlyInstall."""
+
+    def test_passes_the_redirect_policy_on(self) -> None:
+        ## RFC 6764 discovery must see the redirect itself, not follow it:
+        ## its TLS-downgrade and same-domain checks look at the Location.
+        from unittest import mock
+
+        from caldav.lib import http_blocking
+
+        with mock.patch("caldav.lib.http_sync.requests.request") as request:
+            http_blocking.request(
+                "GET", "https://example.com/", timeout=3, verify=False, follow_redirects=False
+            )
+        kwargs = request.call_args.kwargs
+        assert kwargs["allow_redirects"] is False
+        assert kwargs["verify"] is False
+        assert kwargs["timeout"] == 3
+
+    def test_transport_error_means_none(self) -> None:
+        from unittest import mock
+
+        from caldav.lib import http_blocking
+        from caldav.lib.http_sync import requests
+
+        error = requests.exceptions.ConnectionError("refused")
+        with mock.patch("caldav.lib.http_sync.requests.request", side_effect=error):
+            assert http_blocking.request("GET", "https://example.com/", timeout=3) is None
 
 
 _SYNC_WITHOUT_ASYNC = textwrap.dedent(

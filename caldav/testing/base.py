@@ -32,7 +32,7 @@ def docker_servers_dir() -> Path:
     return Path(__file__).resolve().parent.parent.parent / "tests" / "docker-test-servers"
 
 
-from caldav.lib.http_sync import requests
+from caldav.lib import http_blocking
 
 # Constants - extracted from magic numbers in conf.py
 DEFAULT_HTTP_TIMEOUT = 5
@@ -568,8 +568,8 @@ class DockerTestServer(TestServer):
     def is_accessible(self) -> bool:
         """Check if the Docker container is accessible."""
         try:
-            response = requests.get(f"{self.url}/", timeout=DEFAULT_HTTP_TIMEOUT)
-            return response.status_code in (200, 401, 403, 404)
+            response = http_blocking.request("GET", f"{self.url}/", timeout=DEFAULT_HTTP_TIMEOUT)
+            return response is not None and response.status_code in (200, 401, 403, 404)
         except Exception:
             return False
 

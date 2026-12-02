@@ -377,11 +377,11 @@ jobs:
       - run: pip install tox
       - run: tox -e deptry
   no-http-library:
-    # The other jobs all have niquests or `requests` (the async fallback jobs
-    # install `requests` for the sync client), so "no HTTP library at all" is
-    # a state they never reach, and the import-time error message would go
-    # untested.  It matters once niquests stops being a hard dependency and a
-    # plain `pip install caldav` brings no library.  This job starts no server.
+    # Every other job has at least one HTTP library (niquests, `requests` or
+    # an httpx), so "no HTTP library at all" is a state they never reach, and
+    # the import-time error message would go untested.  It matters once
+    # niquests stops being a hard dependency and a plain `pip install caldav`
+    # brings no library.  This job starts no server.
     name: no HTTP library
     runs-on: ubuntu-latest
     steps:
@@ -452,9 +452,8 @@ jobs:
           pip install --editable .[test]
           pip uninstall -y niquests
           pip install httpxyz
-          # The sync client is imported too (caldav.testing, test_caldav_unit),
-          # so keep requests as its library: Radicale stopped pulling it in at
-          # 3.9.1.
+          # The sync client is imported too (test_caldav_unit), so keep
+          # requests as its library: Radicale stopped pulling it in at 3.9.1.
           pip install requests
       - name: Verify httpxyz is used
         run: |
@@ -468,31 +467,33 @@ jobs:
       - name: Run async tests with httpxyz
         run: pytest tests/test_async_davclient.py -v
   async-httpx2:
-    # Uninstalls niquests and httpxyz and installs httpx2 - Pydantic's
-    # continuation of httpx, a separate package rather than a new httpx release.
-    # Unlike httpxyz it does not register itself in sys.modules as "httpx", so
-    # this job is what catches code that reaches for httpx by name.
+    # Uninstalls niquests, requests and the other httpx flavours and installs
+    # httpx2 - Pydantic's continuation of httpx, a separate package rather than
+    # a new httpx release.  Unlike httpxyz it does not register itself in
+    # sys.modules as "httpx", so this job is what catches code that reaches for
+    # httpx by name.  With no sync library either, it is what an async-only
+    # install will look like once niquests is optional, and it catches async
+    # code reaching for the sync library.
     # Runs unit tests plus the Xandikos async integration tests (embedded, no
     # service container needed), so the backend is exercised over real HTTP.
-    name: async (httpx2 fallback)
+    name: async (httpx2 only)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install dependencies with httpx2, without niquests or httpxyz
+      - name: Install dependencies with httpx2 as the only HTTP library
         run: |
           pip install --editable .[test]
-          pip uninstall -y niquests httpxyz httpx
+          pip uninstall -y niquests requests httpxyz httpx
           pip install httpx2
-          # The sync client is imported too (caldav.testing, test_caldav_unit),
-          # so keep requests as its library: Radicale stopped pulling it in at
-          # 3.9.1.
-          pip install requests
-      - name: Verify httpx2 is used
+      - name: Verify httpx2 is used, and no sync library is there
         run: |
           python -c "
+          import importlib.util
+          for name in ('niquests', 'requests'):
+              assert importlib.util.find_spec(name) is None, f'{name} should not be installed'
           from caldav.async_davclient import _HTTPX_FLAVOUR, _USE_HTTPX, _USE_NIQUESTS
           assert not _USE_NIQUESTS, 'niquests should not be available'
           assert _USE_HTTPX, '_USE_HTTPX should be set when httpx2 is used'
@@ -531,9 +532,8 @@ jobs:
         run: |
           pip install --editable .[test]
           pip uninstall -y niquests httpxyz
-          # The sync client is imported too (caldav.testing, test_caldav_unit),
-          # so keep requests as its library: Radicale stopped pulling it in at
-          # 3.9.1.
+          # The sync client is imported too (test_caldav_unit), so keep
+          # requests as its library: Radicale stopped pulling it in at 3.9.1.
           pip install requests
       - name: Configure Baikal with pre-seeded database
         run: |

@@ -25,25 +25,25 @@ from caldav.config import resolve_features
 from caldav.lib import error
 from caldav.testing.search_cache_delay import SearchCacheDelay
 
-from .test_caldav import (
+from .ical_samples import (
     ev1 as ev1_static,  # old-date (2006); distinct from ev1() near-future generator
 )
-from .test_caldav import ev2 as ev2_static  # same UID as ev1_static, one year later
-from .test_caldav import ev3 as ev3_static  # different UID (2021)
-from .test_caldav import evr as evr_static  # recurring annual event (1997)
-from .test_caldav import evr2 as evr2_static  # bi-weekly with exception (2024)
-from .test_caldav import journal as journal_static
-from .test_caldav import (
+from .ical_samples import ev2 as ev2_static  # same UID as ev1_static, one year later
+from .ical_samples import ev3 as ev3_static  # different UID (2021)
+from .ical_samples import evr as evr_static  # recurring annual event (1997)
+from .ical_samples import evr2 as evr2_static  # bi-weekly with exception (2024)
+from .ical_samples import journal as journal_static
+from .ical_samples import (
     near_now_ics,  # shift an ical event's DTSTART/DTEND to ~now (sliding-window servers)
     next_anniversary_windows,  # near-future search windows for a FREQ=YEARLY event
 )
-from .test_caldav import todo as todo_static  # avoids clash with local var in add_todo()
-from .test_caldav import todo2 as todo2_static  # avoids clash with todo2() generator
-from .test_caldav import todo3 as todo3_static
-from .test_caldav import todo4 as todo4_static
-from .test_caldav import todo5 as todo5_static
-from .test_caldav import todo6 as todo6_static
-from .test_caldav import todo8 as todo8_static
+from .ical_samples import todo as todo_static  # avoids clash with local var in add_todo()
+from .ical_samples import todo2 as todo2_static  # avoids clash with todo2() generator
+from .ical_samples import todo3 as todo3_static
+from .ical_samples import todo4 as todo4_static
+from .ical_samples import todo5 as todo5_static
+from .ical_samples import todo6 as todo6_static
+from .ical_samples import todo8 as todo8_static
 from .test_servers import TestServer, get_available_servers
 
 ## HTTP methods that change server state; a server without "synchronous-write" settles each of
