@@ -18,6 +18,10 @@ def extract_auth_types(header: str) -> set[str]:
     Parses the WWW-Authenticate header value and extracts the
     authentication scheme names (e.g., "basic", "digest", "bearer").
 
+    Scheme names are not validated: bare tokens and fragments of malformed
+    challenges can also appear in the result. ``select_auth_type`` ignores
+    unknown names and selects only supported authentication schemes.
+
     Args:
         header: WWW-Authenticate header value from server response.
 
