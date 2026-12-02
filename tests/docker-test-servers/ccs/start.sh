@@ -13,7 +13,7 @@ docker-compose up -d
 
 echo "Waiting for CCS to be healthy..."
 for i in $(seq 1 60); do
-    if docker inspect --format='{{.State.Health.Status}}' ccs-test 2>/dev/null | grep -q healthy; then
+    if docker inspect --format='{{.State.Health.Status}}' ccs-test 2>/dev/null | grep -qx healthy; then
         echo "CCS is healthy!"
         break
     fi

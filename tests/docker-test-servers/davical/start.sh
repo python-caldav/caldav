@@ -12,7 +12,7 @@ echo "Creating and starting DAViCal containers (PostgreSQL + DAViCal)..."
 docker-compose up -d
 
 echo "Waiting for DAViCal to be healthy (DB init takes ~60s)..."
-timeout 180 bash -c 'until docker inspect --format="{{.State.Health.Status}}" davical-test 2>/dev/null | grep -q "healthy"; do echo -n "."; sleep 5; done' || {
+timeout 180 bash -c 'until docker inspect --format="{{.State.Health.Status}}" davical-test 2>/dev/null | grep -qx healthy; do echo -n "."; sleep 5; done' || {
     echo ""
     echo "Error: DAViCal did not become healthy in time"
     echo "Check logs with: docker-compose logs"
