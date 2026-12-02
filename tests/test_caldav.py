@@ -4344,7 +4344,7 @@ END:VCALENDAR"""
             c.client.proppatch(str(c.url), REMOVE_CALENDAR_TIMEZONE)
 
     def _make_opaque(self, calendar):
-        if not self.is_supported("create-calendar.opaque"):
+        if not self.is_supported("create-calendar.default-opaque"):
             calendar.set_properties([cdav.ScheduleCalendarTransp() + cdav.Opaque()])
 
     def _wait_for_search_cache(self):
