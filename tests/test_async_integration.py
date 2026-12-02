@@ -1506,7 +1506,7 @@ class AsyncFunctionalTestsBaseClass:
             await c.client.proppatch(str(c.url), REMOVE_CALENDAR_TIMEZONE)
 
     async def _make_opaque(self, calendar: Any) -> None:
-        if not self.is_supported("create-calendar.opaque"):
+        if not self.is_supported("create-calendar.default-opaque"):
             await calendar.set_properties([cdav.ScheduleCalendarTransp() + cdav.Opaque()])
 
     @staticmethod

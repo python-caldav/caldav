@@ -2147,6 +2147,8 @@ class Calendar(DAVObject):
         :func:`icalendar_searcher.cut_freebusy`: the FREEBUSY lines have
         one period each, in UTC, cut to the range and sorted, DTSTART and
         DTEND are cut to the range or added, and a DURATION is dropped.
+        Any other component of the answer, which RFC4791 section 7.10
+        doesn't allow there, is kept as it is.
 
         If the server refuses the query for the wider range, or its answer
         can't be read, cut or written or would become many times longer, it

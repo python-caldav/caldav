@@ -400,9 +400,10 @@ hence, "fragile".
                 "behaviour": "'mkcol-required' when MKCALENDAR is refused and the RFC5689 extended MKCOL has to be used instead - the library selects MKCOL for exactly this value.  'empty-207' when the server answers a successful creation with a multistatus whose DAV:response carries neither a DAV:status nor a DAV:propstat, in violation of RFC4918 section 13 (Bedework 5); purely descriptive, the library copes with it either way.  Otherwise free text describing a limit, e.g. a cap on the number of calendars per account (GMX).  A creation that is accepted but materialises later is synchronous-write.create-calendar.",
             },
         },
-        "create-calendar.opaque": {
-            "default": {"support": "full"},
-            "description": "The events of a newly created calendar count as busy time: the calendar is opaque or has no schedule-calendar-transp property, which RFC 6638 section 9.1 has taken as opaque.  'unsupported' when new calendars are transparent (Bedework 3), and their events are no busy time in a free-busy-query until schedule-calendar-transp is set to opaque.",
+        "create-calendar.default-opaque": {
+            "type": "server-observation",
+            "description": "A newly created calendar is opaque: its schedule-calendar-transp property is missing, which RFC 6638 section 9.1 has taken as opaque, or is opaque, so its events count as busy time.  False when the server creates calendars transparent (Bedework 3), so their events are no busy time in a free-busy-query until the property is set to opaque.  RFC 6638 does not say what a new calendar should get, so this is an observation, not a feature; whether the property can be set is freebusy-query.schedule-calendar-transp.",
+            "default": {'value': True},
             "links": ["https://datatracker.ietf.org/doc/html/rfc6638#section-9.1"],
         },
         "create-calendar.auto": {
@@ -979,19 +980,35 @@ hence, "fragile".
             "description": "Server supports the RFC6638 freebusy query: the organizer POSTs a VFREEBUSY REQUEST to the schedule outbox and the server returns free/busy information for the listed attendees.",
             "links": ["https://datatracker.ietf.org/doc/html/rfc6638#section-5"],
         },
+        "scheduling.freebusy-query.schedule-calendar-transp": {
+            "description": "The schedule-calendar-transp property of a calendar (RFC 6638 section 9.1) can be set to both transparent and opaque, is read back as set, and is respected where that section is about: the owner's busy time as a free-busy request through the schedule outbox (section 5) gives it, so the events of a transparent calendar are no busy time of the owner, those of an opaque one are.  Graded as freebusy-query.schedule-calendar-transp, the same for the free-busy-query REPORT, except that a value read back but not followed by the busy time is 'broken' here.  'unknown' with only one user configured, where that user is already busy at the time of the probe's event, and where the event is busy under neither value, as a server may count only the calendars in the free-busy set of the inbox; a refused, lost or wrongly stored value is still graded then.",
+            "default": {'support': 'full'},
+            "links": [
+                "https://datatracker.ietf.org/doc/html/rfc6638#section-9.1",
+                "https://datatracker.ietf.org/doc/html/rfc6638#section-5",
+            ],
+        },
         'freebusy-query': {
             'description': "Server supports the RFC4791 free/busy-query REPORT (section 7.10): a REPORT sent directly to a calendar collection to retrieve free/busy time for a range. See also scheduling.freebusy-query for the RFC6638 variant which POSTs a VFREEBUSY to the schedule outbox.",
             "links": [
                 "https://datatracker.ietf.org/doc/html/rfc4791#section-7.10",
             ],
         },
-        'freebusy-query.floating': {
-            'description': "A free-busy-query (RFC 4791 section 7.10) places all-day events and events at a floating time in the time zone of the calendar's calendar-timezone property (section 5.2.2), as section 7.3 requires where the property is set, and also looks for them there.  'quirk' when it places them there but looks for them as if they were in UTC, so a range they overlap in that time zone only leaves them out (sabre/dav: Nextcloud, Baikal, Davis; also DAViCal); freebusy_request() asks for a day more on each side and cuts the answer back.  'unsupported' when it places them in another time zone, such as UTC.  'unknown' when the calendar-timezone property can't be set.",
-            'default': {'support': 'full'},
+        "freebusy-query.floating": {
+            "description": "A free-busy-query (RFC 4791 section 7.10) places all-day events and events at a floating time in the time zone of the calendar's calendar-timezone property (section 5.2.2), as section 7.3 requires where the property is set, and also looks for them there.  'quirk' when it places them there but looks for them as if they were in UTC, so a range they overlap in that time zone only leaves them out (sabre/dav: Nextcloud, Baikal, Davis; also DAViCal); Calendar.freebusy_request() works around it by asking for a day more on each side and cutting the answer back (since https://github.com/python-caldav/caldav/pull/885; Principal.freebusy_request(), the RFC 6638 query through the schedule outbox, does not).  'unsupported' when it places them in another time zone, such as UTC.  'unknown' when the calendar-timezone property can't be set.",
+            "default": {'support': 'full'},
             "links": [
                 "https://datatracker.ietf.org/doc/html/rfc4791#section-7.3",
                 "https://datatracker.ietf.org/doc/html/rfc4791#section-7.10",
                 "https://datatracker.ietf.org/doc/html/rfc4791#section-5.2.2",
+            ],
+        },
+        "freebusy-query.schedule-calendar-transp": {
+            "description": "The schedule-calendar-transp property of a calendar (RFC 6638 section 9.1) can be set to both transparent and opaque, is read back as set, and is respected by a free-busy-query (RFC 4791 section 7.10): the events of a transparent calendar are no busy time, those of an opaque one are.  'ungraceful' when setting a value is refused (RFC 6638 allows the property to be protected; Xandikos answers 403), 'unsupported' when a value set is not read back, or is read back but the busy time does not follow it (Baikal, Nextcloud, Davis, Cyrus, CCS): the property is meant for the busy time of RFC 6638, so the REPORT need not follow it.  'broken' when setting one value stores the other (Bedework 3: setting transparent, answered with success, makes a calendar opaque).  The behaviour says which value.  The same through the schedule outbox is scheduling.freebusy-query.schedule-calendar-transp.  What a new calendar has to begin with is create-calendar.default-opaque.",
+            "default": {'support': 'full'},
+            "links": [
+                "https://datatracker.ietf.org/doc/html/rfc6638#section-9.1",
+                "https://datatracker.ietf.org/doc/html/rfc4791#section-7.10",
             ],
         },
         "principal-search": {
@@ -1730,6 +1747,9 @@ hence, "fragile".
 ## are some hacks in the library code itself to work around some known
 ## compatibility issues, like the caldav.lib.vcal.fix function.
 xandikos = {
+    ## Probed 2026-12-02 by caldav-server-tester (schedule-calendar-transp)
+    "freebusy-query.schedule-calendar-transp": {"support": "ungraceful", "behaviour": "setting transparent is refused with 403; setting opaque is refused with 403"},
+    "scheduling.freebusy-query.schedule-calendar-transp": {"support": "unknown", "behaviour": "not tested: only one user configured"},
     ## Probed 2026-11-22 by caldav-server-tester
     "move.if-match": {"support": "unsupported", "behaviour": "a MOVE with an outdated If-Match answered 201, not 412"},
     ## Probed 2026-11-22: since 0.4.10 (https://github.com/jelmer/xandikos/pull/748)
@@ -1784,6 +1804,8 @@ xandikos = {
 ## There is much development going on at Radicale as of summar 2025,
 ## so I'm expecting this list to shrink a lot soon.
 radicale = {
+    ## Probed 2026-12-02 by caldav-server-tester (schedule-calendar-transp)
+    "freebusy-query.schedule-calendar-transp": {"support": "unsupported", "behaviour": "transparent is not kept; opaque is not kept"},
     ## Probed 2026-11-30 by caldav-server-tester
     "freebusy-query.floating": {"support": "unsupported", "behaviour": "an all-day event is placed in UTC; an event at a floating time is placed in UTC"},
     ## Probed 2026-11-22 by caldav-server-tester.  Radicale 3.9.0
@@ -1829,6 +1851,9 @@ radicale = {
 ## matrix and test runs are rate limits, including how often a user is allowed
 ## to create a new calendar.  This may break test runs badly.
 nextcloud = {
+    ## Probed 2026-12-02 by caldav-server-tester (schedule-calendar-transp)
+    "freebusy-query.schedule-calendar-transp": {"support": "unsupported", "behaviour": "transparent is kept, but the event is busy"},
+    "scheduling.freebusy-query.schedule-calendar-transp": {"support": "full"},  ## respected through the outbox, though the REPORT ignores it
     ## Probed 2026-11-30 by caldav-server-tester
     "freebusy-query.floating": {"support": "quirk", "behaviour": "an all-day event is left out of a range overlapping it in the calendar's time zone only; an event at a floating time is left out of a range overlapping it in the calendar's time zone only"},
     ## Measured with caldav-server-tester, 2026-10-19.
@@ -1912,6 +1937,10 @@ nextcloud = {
 }
 
 ecloud = nextcloud | {
+    ## Probed 2026-12-02 by caldav-server-tester (schedule-calendar-transp)
+    "freebusy-query.schedule-calendar-transp": {"support": "unknown", "behaviour": "cannot test, a new calendar cannot be created"},
+    "freebusy-query.floating": {"support": "unknown", "behaviour": "cannot test, a new calendar cannot be created"},
+    "scheduling.freebusy-query.schedule-calendar-transp": {"support": "unknown", "behaviour": "not tested: only one user configured"},
     ## 2026-10-23: MKCALENDAR failed with 403 "Calendar limit reached" (a
     ## SabreDAV Forbidden), making the server-tester grade create-calendar
     ## unsupported.  The account held 27 live calendars, 15 of them empty
@@ -1957,6 +1986,9 @@ ecloud = nextcloud | {
 ## zimbra/zcs-foss:latest docker image (Zimbra 8.8, built 2017); upgrades
 ## have been known to bring regressions, hence the version-stamped name.
 zimbra_8_8 = {
+    ## Probed 2026-12-02 by caldav-server-tester (schedule-calendar-transp)
+    "freebusy-query.schedule-calendar-transp": {"support": "unsupported", "behaviour": "transparent is not kept; opaque is not kept"},
+    "scheduling.freebusy-query.schedule-calendar-transp": {"support": "unknown", "behaviour": "the outbox answer names no recipient"},
     ## Not probed
     "freebusy-query.floating": {"support": "unknown"},
     ## Probed 2026-11-22 by caldav-server-tester, on the docker image and on Zimbra 10.1
@@ -2139,8 +2171,11 @@ def __getattr__(name: str) -> Any:
 ## 5.x, hence the version-stamped name - a plain `bedework` would be claiming
 ## far more than we have measured.
 bedework_3_10_3 = {
+    ## Probed 2026-12-02 by caldav-server-tester (schedule-calendar-transp)
+    "freebusy-query.schedule-calendar-transp": {"support": "broken", "behaviour": "setting transparent makes the calendar opaque"},
+    "scheduling.freebusy-query.schedule-calendar-transp": {"support": "unknown", "behaviour": "not tested: only one user configured"},
     ## Probed 2026-11-30 by caldav-server-tester
-    "create-calendar.opaque": {"support": "unsupported", "behaviour": "a new calendar is created transparent"},
+    "create-calendar.default-opaque": {"value": False},
     "freebusy-query.floating": {"support": "unsupported", "behaviour": "an all-day event is placed in another time zone; an event at a floating time is placed in UTC"},
     ## Probed 2026-11-23 by caldav-server-tester, as for Bedework 5 (see
     ## there).  Its listings lag behind a MOVE, which hid this until the
@@ -2245,8 +2280,9 @@ bedework_3_10_3 = {
 ## deletes calendars, its sync-token and text search behave differently - so
 ## nothing is inherited from that profile.
 bedework_5_0_0 = {
-    ## Not probed
-    "freebusy-query.floating": {"support": "unknown"},
+    ## Probed 2026-12-02 by caldav-server-tester (schedule-calendar-transp)
+    "scheduling.freebusy-query.schedule-calendar-transp": {"support": "unknown", "behaviour": "not tested: only one user configured"},
+    "freebusy-query.floating": {"support": "unsupported", "behaviour": "an all-day event is placed in another time zone; an event at a floating time is placed in UTC"},
     ## Probed 2026-11-23 by caldav-server-tester.  The MOVE probe sent
     ## Overwrite: F before, and Bedework's 412 to that header (onto a free
     ## name too) passed for an honoured If-Match.
@@ -2294,9 +2330,8 @@ bedework_5_0_0 = {
     ## reported this as 'mkcol-required'.)
     "create-calendar": {"support": "quirk", "behaviour": "empty-207"},
     ## Spelled out so the parent's "quirk" does not bleed down into them.
-    ## create-calendar.opaque isn't probed.
     "create-calendar.auto": {"support": "unsupported"},
-    "create-calendar.opaque": {"support": "unknown"},
+    "create-calendar.default-opaque": {"value": False},
     "create-calendar.set-displayname": {"support": "full"},
     "create-calendar.stable-url": {"support": "full"},
     ## Found 2026-11-20 on the docker image: the calendar home's listing
@@ -2435,6 +2470,9 @@ bedework_5_0_0 = {
 }
 
 baikal =  { ## version 0.10.1
+    ## Probed 2026-12-02 by caldav-server-tester (schedule-calendar-transp)
+    "freebusy-query.schedule-calendar-transp": {"support": "unsupported", "behaviour": "transparent is kept, but the event is busy"},
+    "scheduling.freebusy-query.schedule-calendar-transp": {"support": "unknown", "behaviour": "the outbox answers 3.7 'No calendar-home-set property found' for the second user"},
     ## Probed 2026-11-30 by caldav-server-tester
     "freebusy-query.floating": {"support": "quirk", "behaviour": "an all-day event is left out of a range overlapping it in the calendar's time zone only; an event at a floating time is left out of a range overlapping it in the calendar's time zone only"},
     ## Measured with caldav-server-tester, 2026-10-19.
@@ -2473,10 +2511,13 @@ baikal =  { ## version 0.10.1
 baikal_old = baikal | {
     'create-calendar': {'support': 'quirk', 'behaviour': 'mkcol-required'},
     'create-calendar.auto': {'support': 'unsupported'}, ## this is the default, but the "quirk" from create-calendar overwrites it.  Hm.
-    'create-calendar.opaque': {'support': 'unknown'}, ## not probed, and it would inherit the "quirk" too
+    'create-calendar.default-opaque': {'value': True}, ## as baikal; spelled out, or the "quirk" above would answer for it
 }
 
 cyrus = {
+    ## Probed 2026-12-02 by caldav-server-tester (schedule-calendar-transp)
+    "freebusy-query.schedule-calendar-transp": {"support": "unsupported", "behaviour": "transparent is kept, but the event is busy"},
+    "scheduling.freebusy-query.schedule-calendar-transp": {"support": "full"},  ## respected through the outbox, though the REPORT ignores it
     ## Probed 2026-11-30 by caldav-server-tester
     "freebusy-query.floating": {"support": "unsupported", "behaviour": "an all-day event is placed in UTC"},
     ## Measured with caldav-server-tester, 2026-10-19.
@@ -2596,6 +2637,9 @@ icloud = {
 ## See the synology profile above: Synology Calendar ships a modified DAViCal,
 ## so the two profiles should be kept in sync where the fork has not diverged.
 davical = {
+    ## Probed 2026-12-02 by caldav-server-tester (schedule-calendar-transp)
+    "freebusy-query.schedule-calendar-transp": {"support": "unsupported", "behaviour": "transparent is not kept; opaque is not kept"},
+    "scheduling.freebusy-query.schedule-calendar-transp": {"support": "unsupported", "behaviour": "transparent is not kept; opaque is not kept"},
     ## Probed 2026-11-30 by caldav-server-tester
     "freebusy-query.floating": {"support": "quirk", "behaviour": "an all-day event is left out of a range overlapping it in the calendar's time zone only; an event at a floating time is left out of a range overlapping it in the calendar's time zone only"},
     ## Probed 2026-10-26 by caldav-server-tester: RFC 4791 section 5.2.3 makes
@@ -2639,6 +2683,8 @@ davical = {
 ## 2026-08-23: every feature the checker could test matched davical except
 ## calendar deletion, so only the deviations are listed here.
 synology = davical | {
+    ## Probed 2026-12-02 by caldav-server-tester (schedule-calendar-transp)
+    "scheduling.freebusy-query.schedule-calendar-transp": {"support": "unknown", "behaviour": "not tested: only one user configured"},
     ## The one real behavioural divergence of the fork: DSM manages calendars
     ## through its own UI/API and refuses a CalDAV DELETE on the collection,
     ## where upstream DAViCal allows it.  Consequence for callers: Calendar
@@ -2671,6 +2717,8 @@ synology = davical | {
 }
 
 sogo = {
+    ## Probed 2026-12-02 by caldav-server-tester (schedule-calendar-transp)
+    "scheduling.freebusy-query.schedule-calendar-transp": {"support": "unknown", "behaviour": "cannot test, the event is never busy, so the calendar may not count towards the busy time at all"},
     ## Probed 2026-11-22 by caldav-server-tester
     "move.overwrite.existing": {"support": "unsupported", "behaviour": "a MOVE with Overwrite: F onto an existing object answered 201, not 412"},
     "move.overwrite.free-name": {"support": "full"},
@@ -2870,8 +2918,12 @@ robur = {
 }
 
 posteo = {
-    ## Not probed, and it would inherit the "unsupported" from create-calendar
-    "create-calendar.opaque": {"support": "unknown"},
+    ## Not probed (no new calendar can be made); spelled out, or the
+    ## "unsupported" of create-calendar would answer for it
+    "create-calendar.default-opaque": {"value": True},
+    ## Probed 2026-12-02 by caldav-server-tester (schedule-calendar-transp)
+    "freebusy-query.schedule-calendar-transp": {"support": "unknown", "behaviour": "cannot test, a new calendar cannot be created"},
+    "freebusy-query.floating": {"support": "unknown", "behaviour": "cannot test, a new calendar cannot be created"},
     ## Measured with caldav-server-tester, 2026-10-19.
     "save.no-uid-conflict": {"support": "unsupported", "behaviour": "a second object with the same UID was stored (201)"},
     'auto-connect.url': {
@@ -2933,6 +2985,9 @@ posteo = {
 ## Davis uses sabre/dav (same backend as Baikal), so hints are similar.
 ## TODO: consolidate, make a sabredav dict and let davis/baikal build on it
 davis = {
+    ## Probed 2026-12-02 by caldav-server-tester (schedule-calendar-transp)
+    "freebusy-query.schedule-calendar-transp": {"support": "unsupported", "behaviour": "transparent is kept, but the event is busy"},
+    "scheduling.freebusy-query.schedule-calendar-transp": {"support": "unknown", "behaviour": "the outbox answers 3.7 'No calendar-home-set property found' for the second user"},
     ## Probed 2026-11-30 by caldav-server-tester
     "freebusy-query.floating": {"support": "quirk", "behaviour": "an all-day event is left out of a range overlapping it in the calendar's time zone only; an event at a floating time is left out of a range overlapping it in the calendar's time zone only"},
     ## Measured with caldav-server-tester, 2026-10-19.
@@ -2972,6 +3027,8 @@ davis = {
 ## a set naming several is refused.  The pre-provisioned "tasks" calendar
 ## supports VTODO only.  VJOURNAL is not supported at all.
 ccs = {
+    ## Probed 2026-12-02 by caldav-server-tester (schedule-calendar-transp)
+    "freebusy-query.schedule-calendar-transp": {"support": "unsupported", "behaviour": "transparent is kept, but the event is busy"},
     ## Observed 2026-10-26: refused as RFC 4791 section 5.3.1.1 describes
     "create-calendar.with-supported-component-types.multiple": {"support": "unsupported", "behaviour": "MKCALENDAR for VEVENT and VTODO answers 207 with 403 'Invalid CALDAV:supported-calendar-component-set', and no calendar is created"},
     ## Probed 2026-10-26 by caldav-server-tester
@@ -3167,6 +3224,9 @@ stalwart_0_16 = {
 ## Stalwart v1.1, probed 2026-11-12 by caldav-server-tester against the
 ## docker image.  Only the differences from v0.16.
 stalwart_1_1 = stalwart_0_16 | {
+    ## Probed 2026-12-02 by caldav-server-tester (schedule-calendar-transp)
+    "freebusy-query.schedule-calendar-transp": {"support": "unsupported", "behaviour": "transparent is not kept"},
+    "scheduling.freebusy-query.schedule-calendar-transp": {"support": "unknown", "behaviour": "the outbox answers 3.8 'No authority' for the second user"},
     ## Text search reads an index that is updated asynchronously, so an
     ## object written just before a text search may not be found yet
     ## (testSearchEvent, 2026-11-12).
@@ -3202,6 +3262,8 @@ stalwart_1_1 = stalwart_0_16 | {
 
 ## Lots of transient problems with purelymail
 purelymail = {
+    ## Probed 2026-12-02 by caldav-server-tester (schedule-calendar-transp)
+    "freebusy-query.schedule-calendar-transp": {"support": "unsupported", "behaviour": "transparent is kept, but the event is busy"},
     ## Measured with caldav-server-tester, 2026-10-19.
     "save.no-uid-conflict": {"support": "ungraceful", "behaviour": "refused with 403, with no-uid-conflict in the CardDAV namespace"},
     "save.no-uid-conflict.href-given": {"support": "unknown"},
@@ -3249,6 +3311,11 @@ purelymail = {
 }
 
 gmx = {
+    ## Probed 2026-12-02 by caldav-server-tester (schedule-calendar-transp).
+    ## The observation is spelled out, or create-calendar's support level
+    ## would answer for it
+    "create-calendar.default-opaque": {"value": True},
+    "scheduling.freebusy-query.schedule-calendar-transp": {"support": "unknown", "behaviour": "not tested: only one user configured"},
     ## Probed 2026-11-22 by caldav-server-tester
     "move.overwrite.existing": {"support": "ungraceful", "behaviour": "a MOVE with Overwrite: F onto an existing object answered 405, not 412, and moved nothing"},
     "move.overwrite.free-name": {"support": "full"},
@@ -3538,6 +3605,10 @@ ox = {
 ## Runs SabreDAV 4.3.1.  Profiled 2026-06-15 against a freshly created
 ## dedicated calendar; save-load and most search features work well.
 infomaniak = {
+    ## Probed 2026-12-02 by caldav-server-tester (schedule-calendar-transp)
+    "freebusy-query.schedule-calendar-transp": {"support": "unsupported", "behaviour": "transparent is not kept"},
+    "freebusy-query.floating": {"support": "unknown", "behaviour": "cannot test, calendar-timezone cannot be set"},
+    "scheduling.freebusy-query.schedule-calendar-transp": {"support": "unknown", "behaviour": "not tested: only one user configured"},
     ## Measured with caldav-server-tester, 2026-10-19.
     "save.no-uid-conflict": {"support": "unsupported", "behaviour": "a second object with the same UID was stored (201)"},
     ## Calendar collections are created and deleted asynchronously: MKCALENDAR
