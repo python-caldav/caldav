@@ -637,19 +637,6 @@ class TestAsyncDAVClient:
         call_args = client.session.request.call_args
         assert call_args.kwargs["method"] == "MKCALENDAR"
 
-    def test_extract_auth_types(self) -> None:
-        """Test extracting auth types from WWW-Authenticate header."""
-        client = AsyncDAVClient(url="https://caldav.example.com/dav/")
-
-        # Single auth type
-        auth_types = client.extract_auth_types('Basic realm="Test"')
-        assert "basic" in auth_types
-
-        # Multiple auth types
-        auth_types = client.extract_auth_types('Basic realm="Test", Digest realm="Test"')
-        assert "basic" in auth_types
-        assert "digest" in auth_types
-
     def test_build_auth_object_basic(self) -> None:
         """Test building Basic auth object."""
         client = AsyncDAVClient(

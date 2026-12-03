@@ -7,6 +7,9 @@ DAVClient (sync) and AsyncDAVClient (async).
 
 from __future__ import annotations
 
+import re
+from urllib.request import parse_http_list
+
 
 def extract_auth_types(header: str) -> set[str]:
     """
@@ -14,6 +17,10 @@ def extract_auth_types(header: str) -> set[str]:
 
     Parses the WWW-Authenticate header value and extracts the
     authentication scheme names (e.g., "basic", "digest", "bearer").
+
+    Scheme names are not validated: bare tokens and fragments of malformed
+    challenges can also appear in the result. ``select_auth_type`` ignores
+    unknown names and selects only supported authentication schemes.
 
     Args:
         header: WWW-Authenticate header value from server response.
@@ -28,7 +35,18 @@ def extract_auth_types(header: str) -> set[str]:
     Reference:
         https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/WWW-Authenticate#syntax
     """
-    return {h.split()[0] for h in header.lower().split(",") if h.strip()}
+    schemes = set()
+    # Commas inside quoted parameter values do not delimit challenges.
+    for item in parse_http_list(header):
+        match = re.match(r"([!#$%&'*+.^_`|~0-9A-Za-z-]+)(.*)", item.strip())
+        if match is None:
+            continue
+        scheme, rest = match.groups()
+        # A comma can also introduce another auth-param in the same challenge.
+        if rest and (not rest[0].isspace() or rest.lstrip().startswith("=")):
+            continue
+        schemes.add(scheme.lower())
+    return schemes
 
 
 def select_auth_type(
