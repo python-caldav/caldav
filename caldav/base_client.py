@@ -600,28 +600,42 @@ class BaseDAVClient(ABC):
     # Pure result-handling shared by sync/async get_calendars; only the two
     # awaited PROPFIND calls and the principal lookup differ between the twins.
 
-    def _calendar_home_urls(self, home_set_response: Any, principal: Any) -> list[str]:
-        """Return absolute URLs to search for calendars, in order of preference.
+    def _calendar_home_urls(self, home_set_response: Any, principal: Any) -> tuple[list[str], bool]:
+        """Return absolute URLs to search for calendars, and whether they are listed.
 
-        Without a calendar-home-set, try the principal URL, then the
-        client URL, which may be a calendar itself (e.g. Nextcloud public share).
+        The URLs the server lists in calendar-home-set (RFC 4791 section
+        6.2.1 allows several; Stalwart gives one per account sharing
+        calendars, ref https://github.com/python-caldav/caldav/issues/888)
+        are authoritative, and the calendars under all of them belong in the
+        answer.  Without a calendar-home-set, the principal URL and then the
+        client URL, which may be a calendar itself (e.g. Nextcloud public
+        share), are guesses: the first one holding any calendars wins.
         The client root is moved to the host of the first URL, if it differs.
         """
-        from caldav.collection import (
-            _extract_calendar_home_set_from_results as extract_home_set,
-        )
+        from caldav.collection import _extract_calendar_home_sets_from_results
 
         _raise_unless_propfind_ok(home_set_response)
-        calendar_home_url = extract_home_set(home_set_response.results, features=self.features)
-        if calendar_home_url:
-            urls = [self._make_absolute_url(calendar_home_url)]
+        home_sets = _extract_calendar_home_sets_from_results(
+            home_set_response.results, features=self.features
+        )
+        listed = bool(home_sets)
+        if listed:
+            ## once each: a server may list one home in two spellings
+            urls = []
+            seen = set()
+            for home_set in home_sets:
+                url = self._make_absolute_url(home_set)
+                key = URL.objectify(url).canonical()
+                if key not in seen:
+                    seen.add(key)
+                    urls.append(url)
         else:
             urls = [self._make_absolute_url(str(principal.url))]
             canonical = URL.objectify(urls[0]).canonical().strip_trailing_slash()
             if canonical != self.url.canonical().strip_trailing_slash():
                 urls.append(str(self.url))
         self._follow_calendar_home(urls[0])
-        return urls
+        return urls, listed
 
     def _follow_calendar_home(self, calendar_home_url: Any) -> None:
         """Move the client root to the host of the calendar-home-set.

@@ -70,3 +70,30 @@ def multi_home_propfind_xml(url) -> str:
 def canonical(urls) -> list[str]:
     """The URLs in canonical form, so "@" and "%40" compare equal."""
     return [str(URL.objectify(str(u)).canonical()) for u in urls]
+
+
+## A home the server lists may still refuse or have lost its calendars: a
+## sharing account deleted, or the share revoked.  get_calendars() should
+## skip it and still return the user's own calendars.
+MULTI_HOME_SHARED_HOME_FAILURES = [403, 404, 500]
+
+## The own home listed twice, once with "@" and once with "%40": queried once.
+MULTI_HOME_SET_DUPLICATE_XML = MULTI_HOME_SET_XML.replace(
+    "<href>/dav/cal/jane%40example.org/</href>",
+    "<href>/dav/cal/bob@example.org/</href><href>/dav/cal/jane%40example.org/</href>",
+)
+
+
+def multi_home_answer(
+    url, shared_status: int = 207, duplicate_home: bool = False
+) -> tuple[int, str]:
+    """The status and body of a PROPFIND on url.
+
+    shared_status other than 207 makes the shared home answer that, with an
+    empty body; duplicate_home lists the own home twice in the home-set."""
+    path = urlparse(str(url)).path
+    if shared_status != 207 and path == urlparse(MULTI_HOME_SHARED_HOME_URL).path:
+        return shared_status, ""
+    if duplicate_home and path == urlparse(MULTI_HOME_PRINCIPAL_URL).path:
+        return 207, MULTI_HOME_SET_DUPLICATE_XML
+    return 207, multi_home_propfind_xml(url)

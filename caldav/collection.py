@@ -217,15 +217,32 @@ def _sanitize_calendar_home_set_url(url: str | None, features: Any = None) -> st
     return urlunparse(parsed._replace(path=parsed.path.replace("@", "%40")))
 
 
-def _extract_calendar_home_set_from_results(
+def _first_calendar_home_set(value: str | list[str] | None) -> str | None:
+    """The first href of a calendar-home-set property value.
+
+    RFC 4791 section 6.2.1 allows several hrefs, and the parser then gives a
+    list.  Stalwart lists the user's own home first, then one per account
+    sharing calendars with them, so the first is the one to create calendars
+    in, ref https://github.com/python-caldav/caldav/issues/888
+    """
+    if isinstance(value, list):
+        return value[0] if value else None
+    return value
+
+
+def _extract_calendar_home_sets_from_results(
     results: list[Any] | None, features: Any = None
-) -> str | None:
-    """Extract calendar-home-set URL from a list of PropfindResult objects."""
+) -> list[str]:
+    """Extract the calendar-home-set URLs from a list of PropfindResult objects.
+
+    Usually one; RFC 4791 section 6.2.1 allows several, in the server's order.
+    """
     for result in results or []:
         home_set = result.properties.get("{urn:ietf:params:xml:ns:caldav}calendar-home-set")
         if home_set:
-            return _sanitize_calendar_home_set_url(home_set, features=features)
-    return None
+            hrefs = home_set if isinstance(home_set, list) else [home_set]
+            return [_sanitize_calendar_home_set_url(h, features=features) for h in hrefs]
+    return []
 
 
 class CalendarSet(DAVObject):
@@ -585,7 +602,9 @@ class Principal(DAVObject):
         if self._calendar_home_set:
             return self._calendar_home_set
 
-        calendar_home_set_url = await self.get_property(cdav.CalendarHomeSet())
+        calendar_home_set_url = _first_calendar_home_set(
+            await self.get_property(cdav.CalendarHomeSet())
+        )
         if calendar_home_set_url:
             self.calendar_home_set = _sanitize_calendar_home_set_url(
                 calendar_home_set_url, features=self.client.features
@@ -698,7 +717,9 @@ class Principal(DAVObject):
     @property
     def calendar_home_set(self):
         if not self._calendar_home_set:
-            calendar_home_set_url = self.get_property(cdav.CalendarHomeSet())
+            calendar_home_set_url = _first_calendar_home_set(
+                self.get_property(cdav.CalendarHomeSet())
+            )
             if calendar_home_set_url:
                 self.calendar_home_set = _sanitize_calendar_home_set_url(
                     calendar_home_set_url, features=self.client.features

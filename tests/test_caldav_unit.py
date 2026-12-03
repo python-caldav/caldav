@@ -33,6 +33,7 @@ from caldav.lib import error
 from caldav.lib.python_utilities import to_normal_str, to_wire
 from caldav.lib.url import URL
 
+from .multi_home_set_fixtures import MULTI_HOME_SHARED_HOME_FAILURES
 from .public_share_fixtures import (
     GMX_LIKE_PRINCIPAL_DEPTH1_XML,
     PUBLIC_SHARE_PRINCIPAL_DEPTH1_XML,
@@ -2367,6 +2368,57 @@ END:VCALENDAR"""
         calendars = client.get_calendars(principal)
         assert canonical(c.url for c in calendars) == canonical(MULTI_HOME_EXPECTED_CALENDARS)
         assert canonical(requested) == canonical(MULTI_HOME_EXPECTED_REQUESTS)
+
+    def _multi_home_client(self, **answer_options):
+        from .multi_home_set_fixtures import MULTI_HOME_ROOT, multi_home_answer
+
+        client = DAVClient(url=MULTI_HOME_ROOT)
+        client.requests = []
+
+        def fake_request(url, *largs, **kwargs):
+            client.requests.append(str(url))
+            status, body = multi_home_answer(url, **answer_options)
+            resp = mock.MagicMock()
+            resp.status_code = status
+            resp.reason = "multistatus" if status == 207 else "failed"
+            resp.headers = {}
+            resp.content = body
+            return DAVResponse(resp, client)
+
+        client.request = fake_request
+        return client
+
+    @pytest.mark.parametrize("shared_status", MULTI_HOME_SHARED_HOME_FAILURES)
+    def testGetCalendarsSkipsFailingSharedHome(self, shared_status):
+        """A listed home that is refused or gone does not cost the user
+        their own calendars, ref https://github.com/python-caldav/caldav/issues/888"""
+        from .multi_home_set_fixtures import (
+            MULTI_HOME_EXPECTED_CALENDARS,
+            MULTI_HOME_EXPECTED_REQUESTS,
+            MULTI_HOME_PRINCIPAL_URL,
+            canonical,
+        )
+
+        client = self._multi_home_client(shared_status=shared_status)
+        auth = (client.auth, client.auth_type)
+        calendars = client.get_calendars(Principal(client=client, url=MULTI_HOME_PRINCIPAL_URL))
+        assert canonical(c.url for c in calendars) == canonical(MULTI_HOME_EXPECTED_CALENDARS[:1])
+        assert canonical(client.requests) == canonical(MULTI_HOME_EXPECTED_REQUESTS)
+        assert (client.auth, client.auth_type) == auth
+
+    def testGetCalendarsDuplicateHome(self):
+        """A home listed twice is queried once"""
+        from .multi_home_set_fixtures import (
+            MULTI_HOME_EXPECTED_CALENDARS,
+            MULTI_HOME_EXPECTED_REQUESTS,
+            MULTI_HOME_PRINCIPAL_URL,
+            canonical,
+        )
+
+        client = self._multi_home_client(duplicate_home=True)
+        calendars = client.get_calendars(Principal(client=client, url=MULTI_HOME_PRINCIPAL_URL))
+        assert canonical(c.url for c in calendars) == canonical(MULTI_HOME_EXPECTED_CALENDARS)
+        assert canonical(client.requests) == canonical(MULTI_HOME_EXPECTED_REQUESTS)
 
     def testCalendarHomeSetMultipleHrefs(self):
         """Principal.calendar_home_set is the user's own home - the first

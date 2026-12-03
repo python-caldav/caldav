@@ -398,9 +398,11 @@ class DAVClient(BaseDAVClient):
             props=self.CALENDAR_HOME_SET_PROPS,
             depth=0,
         )
-        # Fetch calendars via PROPFIND, from the first URL that has any
+        # Fetch calendars via PROPFIND: from every home the server lists,
+        # or else from the first guessed URL that has any
+        calendar_home_urls, listed = self._calendar_home_urls(response, principal)
         calendars = []
-        for n, calendar_home_url in enumerate(self._calendar_home_urls(response, principal)):
+        for n, calendar_home_url in enumerate(calendar_home_urls):
             auth = (self.auth, self.auth_type)
             try:
                 response = self.propfind(
@@ -408,15 +410,26 @@ class DAVClient(BaseDAVClient):
                     props=self.CALENDAR_LIST_PROPS,
                     depth=1,
                 )
+                found = self._build_calendars_from_propfind(response, guess=n > 0 and not listed)
             except error.AuthorizationError:
-                # a refused guess means no calendars there; keep the auth
-                # that worked so far, which the refusal may have unwound
+                # a refused guess, or a refused extra home, means no
+                # calendars there; keep the auth that worked so far,
+                # which the refusal may have unwound
                 if not n:
                     raise
                 self.auth, self.auth_type = auth
+                if listed:
+                    continue
                 break
-            calendars = self._build_calendars_from_propfind(response, guess=n > 0)
-            if calendars:
+            except error.DAVError as e:
+                # an extra home the server lists may be gone (a revoked
+                # share); that must not cost the user their own calendars
+                if not (n and listed):
+                    raise
+                log.warning(f"skipping calendar home {calendar_home_url}: {e}")
+                continue
+            calendars.extend(found)
+            if found and not listed:
                 break
         return calendars
 
