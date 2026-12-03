@@ -1219,7 +1219,6 @@ class CalendarObjectResource(DAVObject):
 
     def _put(
         self,
-        retry_on_failure=True,
         precondition: Precondition = "auto",
         wildcard: Wildcard | None = None,
     ) -> "None | Coroutine[Any, Any, None]":
@@ -1240,13 +1239,11 @@ class CalendarObjectResource(DAVObject):
             ## The server drops a task's DTSTART unless it has a DUE (Zimbra)
             body = vcal.duration_as_due(str(body))
         if self.is_async_client:
-            return self._async_send_put(
-                str(body), headers, retry_on_failure, precondition, wildcard
-            )
-        return self._send_put(body, headers, retry_on_failure, precondition, wildcard)
+            return self._async_send_put(str(body), headers, precondition, wildcard)
+        return self._send_put(body, headers, precondition, wildcard)
 
     def _send_put(
-        self, body, headers, retry_on_failure, precondition: Precondition, wildcard: Wildcard | None
+        self, body, headers, precondition: Precondition, wildcard: Wildcard | None
     ) -> None:
         """The PUT of ``_put()`` and ``_put_raw()``, with what the answer
         says about a UID conflict (``_raise_uid_conflict``,
@@ -1257,7 +1254,7 @@ class CalendarObjectResource(DAVObject):
             self._raise_uid_conflict(e, wildcard is not None)
             raise
         try:
-            return self._post_put(r, retry_on_failure, precondition, wildcard)
+            return self._post_put(r, precondition, wildcard)
         except error.DAVError as e:
             if not isinstance(e, error.UidConflictError) and self._bare_uid_conflict(
                 e.status, precondition, wildcard
@@ -1266,7 +1263,7 @@ class CalendarObjectResource(DAVObject):
             raise
 
     async def _async_send_put(
-        self, body, headers, retry_on_failure, precondition: Precondition, wildcard: Wildcard | None
+        self, body, headers, precondition: Precondition, wildcard: Wildcard | None
     ) -> None:
         try:
             r = await self.client.put(str(self.url), body, headers)
@@ -1274,10 +1271,7 @@ class CalendarObjectResource(DAVObject):
             self._raise_uid_conflict(e, wildcard is not None)
             raise
         try:
-            result = self._post_put(r, retry_on_failure, precondition, wildcard)
-            if result is not None:
-                # _post_put returned a retry coroutine (self._put(False) for async client)
-                await result
+            self._post_put(r, precondition, wildcard)
         except error.DAVError as e:
             if not isinstance(e, error.UidConflictError) and self._bare_uid_conflict(
                 e.status, precondition, wildcard
@@ -1591,10 +1585,9 @@ class CalendarObjectResource(DAVObject):
     def _post_put(
         self,
         r,
-        retry_on_failure,
         precondition: Precondition = "auto",
         wildcard: Wildcard | None = None,
-    ) -> "None | Coroutine[Any, Any, None]":
+    ) -> None:
         if r.status >= 400:
             ## The UID is taken (RFC 4791 section 5.3.2.1): not something a
             ## retry would fix (issue #756).  A 412 on a conditional save
@@ -1636,36 +1629,11 @@ class CalendarObjectResource(DAVObject):
             ## 15.4.4) - presumably the object, under a name of the server's
             self.url = self.url.relocate(urljoin(str(self.url), r.headers["Location"]))
         elif r.status not in (200, 201, 204):
-            ## No retry with a wildcard: an object this very PUT may have
-            ## stored (a 5xx after writing) would refuse If-None-Match: *,
-            ## and the failure is reported as it was for If-Match: * too.
-            ## Nor where it may be a taken UID: cleaning up the data does not free it.
-            ## A 5xx may also follow a successful write; retrying could mask
-            ## that uncertain outcome with a refusal from the second PUT.
-            ## Nor a redirect the client did not follow (another host or
-            ## port): nothing was stored, and another PUT is redirected too.
-            if (
-                wildcard
-                or 300 <= r.status < 400
-                or r.status >= 500
-                or self._bare_uid_conflict(r.status, precondition, wildcard)
-            ):
-                retry_on_failure = False
-            if retry_on_failure:
-                try:
-                    import vobject  # noqa: F401
-                except ImportError:
-                    retry_on_failure = False
-            if retry_on_failure:
-                ## Accessing vobject_instance may "clean" the object.
-                ## See https://github.com/python-caldav/caldav/issues/43
-                try:
-                    self.get_vobject_instance()
-                except vobject.base.ParseError as exc:
-                    raise error.error_from_response(error.PutError, r) from exc
-                return self._put(False, precondition, wildcard)
-            else:
-                raise error.error_from_response(error.PutError, r)
+            ## Not retried: the second PUT would send the same bytes, a 5xx
+            ## may follow a successful write, and only the second answer
+            ## would reach the caller, ref
+            ## https://github.com/python-caldav/caldav/issues/847
+            raise error.error_from_response(error.PutError, r)
         if isinstance(getattr(r, "redirected_to", None), URL):
             ## Stored at the Location of a redirect (Zimbra: <uid>.ics)
             self.url = self.url.relocate(r.redirected_to)
@@ -1677,10 +1645,7 @@ class CalendarObjectResource(DAVObject):
     def _put_raw(
         self, body: bytes, precondition: Precondition = "auto", wildcard: Wildcard | None = None
     ) -> "None | Coroutine[Any, Any, None]":
-        """PUT ``body`` unchanged, for ``save(raw_data=...)``.
-
-        Unlike ``_put()``, a failure is not retried with a cleaned-up
-        copy of the data: the caller asked for exactly these bytes."""
+        """PUT ``body`` unchanged, for ``save(raw_data=...)``."""
         if self.url is None:
             if not self.id:
                 raise ValueError(
@@ -1691,8 +1656,8 @@ class CalendarObjectResource(DAVObject):
         headers = self._put_headers(precondition, wildcard)
         body = WireBytes(body)
         if self.is_async_client:
-            return self._async_send_put(body, headers, False, precondition, wildcard)
-        return self._send_put(body, headers, False, precondition, wildcard)
+            return self._async_send_put(body, headers, precondition, wildcard)
+        return self._send_put(body, headers, precondition, wildcard)
 
     @staticmethod
     def _check_raw_data(raw_data: Any) -> bytes | None:
@@ -1722,25 +1687,23 @@ class CalendarObjectResource(DAVObject):
         self,
         id=None,
         path=None,
-        retry_on_failure=True,
         precondition: Precondition = "auto",
         wildcard: Wildcard | None = None,
     ) -> "None | Coroutine[Any, Any, None]":
         ## TODO: Find a better method name
         self._find_id_path(id=id, path=path)
         if self.is_async_client:
-            return self._async_create(retry_on_failure, precondition, wildcard)
-        self._put(retry_on_failure, precondition, wildcard)
+            return self._async_create(precondition, wildcard)
+        self._put(precondition, wildcard)
         return None
 
     async def _async_create(
         self,
-        retry_on_failure=True,
         precondition: Precondition = "auto",
         wildcard: Wildcard | None = None,
     ) -> None:
         """Async implementation of _create."""
-        await self._put(retry_on_failure, precondition, wildcard)
+        await self._put(precondition, wildcard)
 
     def _generate_url(self):
         ## See https://github.com/python-caldav/caldav/issues/143 for the rationale behind double-quoting slashes
