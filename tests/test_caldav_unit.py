@@ -33,6 +33,7 @@ from caldav.lib import error
 from caldav.lib.python_utilities import to_normal_str, to_wire
 from caldav.lib.url import URL
 
+from .multi_home_set_fixtures import MULTI_HOME_SHARED_HOME_FAILURES
 from .public_share_fixtures import (
     GMX_LIKE_PRINCIPAL_DEPTH1_XML,
     PUBLIC_SHARE_PRINCIPAL_DEPTH1_XML,
@@ -2342,6 +2343,100 @@ END:VCALENDAR"""
             "https://p49-caldav.example.com:443/123/calendars/cal/event.ics"
         ]
 
+    def testGetCalendarsMultipleHomeSets(self):
+        """RFC 4791 section 6.2.1 allows several hrefs in calendar-home-set;
+        get_calendars() lists the calendars under each of them,
+        ref https://github.com/python-caldav/caldav/issues/888"""
+        from .multi_home_set_fixtures import (
+            MULTI_HOME_EXPECTED_CALENDARS,
+            MULTI_HOME_EXPECTED_REQUESTS,
+            MULTI_HOME_PRINCIPAL_URL,
+            MULTI_HOME_ROOT,
+            canonical,
+            multi_home_propfind_xml,
+        )
+
+        client = DAVClient(url=MULTI_HOME_ROOT)
+        requested = []
+
+        def fake_request(url, *largs, **kwargs):
+            requested.append(str(url))
+            return MockedDAVResponse(multi_home_propfind_xml(url))
+
+        client.request = fake_request
+        principal = Principal(client=client, url=MULTI_HOME_PRINCIPAL_URL)
+        calendars = client.get_calendars(principal)
+        assert canonical(c.url for c in calendars) == canonical(MULTI_HOME_EXPECTED_CALENDARS)
+        assert canonical(requested) == canonical(MULTI_HOME_EXPECTED_REQUESTS)
+
+    def _multi_home_client(self, **answer_options):
+        from .multi_home_set_fixtures import MULTI_HOME_ROOT, multi_home_answer
+
+        client = DAVClient(url=MULTI_HOME_ROOT)
+        client.requests = []
+
+        def fake_request(url, *largs, **kwargs):
+            client.requests.append(str(url))
+            status, body = multi_home_answer(url, **answer_options)
+            resp = mock.MagicMock()
+            resp.status_code = status
+            resp.reason = "multistatus" if status == 207 else "failed"
+            resp.headers = {}
+            resp.content = body
+            return DAVResponse(resp, client)
+
+        client.request = fake_request
+        return client
+
+    @pytest.mark.parametrize("shared_status", MULTI_HOME_SHARED_HOME_FAILURES)
+    def testGetCalendarsSkipsFailingSharedHome(self, shared_status):
+        """A listed home that is refused or gone does not cost the user
+        their own calendars, ref https://github.com/python-caldav/caldav/issues/888"""
+        from .multi_home_set_fixtures import (
+            MULTI_HOME_EXPECTED_CALENDARS,
+            MULTI_HOME_EXPECTED_REQUESTS,
+            MULTI_HOME_PRINCIPAL_URL,
+            canonical,
+        )
+
+        client = self._multi_home_client(shared_status=shared_status)
+        auth = (client.auth, client.auth_type)
+        calendars = client.get_calendars(Principal(client=client, url=MULTI_HOME_PRINCIPAL_URL))
+        assert canonical(c.url for c in calendars) == canonical(MULTI_HOME_EXPECTED_CALENDARS[:1])
+        assert canonical(client.requests) == canonical(MULTI_HOME_EXPECTED_REQUESTS)
+        assert (client.auth, client.auth_type) == auth
+
+    def testGetCalendarsDuplicateHome(self):
+        """A home listed twice is queried once"""
+        from .multi_home_set_fixtures import (
+            MULTI_HOME_EXPECTED_CALENDARS,
+            MULTI_HOME_EXPECTED_REQUESTS,
+            MULTI_HOME_PRINCIPAL_URL,
+            canonical,
+        )
+
+        client = self._multi_home_client(duplicate_home=True)
+        calendars = client.get_calendars(Principal(client=client, url=MULTI_HOME_PRINCIPAL_URL))
+        assert canonical(c.url for c in calendars) == canonical(MULTI_HOME_EXPECTED_CALENDARS)
+        assert canonical(client.requests) == canonical(MULTI_HOME_EXPECTED_REQUESTS)
+
+    def testCalendarHomeSetMultipleHrefs(self):
+        """Principal.calendar_home_set is the user's own home - the first
+        href - when the server lists several, ref
+        https://github.com/python-caldav/caldav/issues/888"""
+        from .multi_home_set_fixtures import (
+            MULTI_HOME_OWN_HOME_URL,
+            MULTI_HOME_PRINCIPAL_URL,
+            MULTI_HOME_ROOT,
+            canonical,
+            multi_home_propfind_xml,
+        )
+
+        client = DAVClient(url=MULTI_HOME_ROOT)
+        client.request = lambda url, *a, **kw: MockedDAVResponse(multi_home_propfind_xml(url))
+        principal = Principal(client=client, url=MULTI_HOME_PRINCIPAL_URL)
+        assert canonical([principal.calendar_home_set.url]) == canonical([MULTI_HOME_OWN_HOME_URL])
+
     def testGetCalendarsOnOtherHost(self):
         """client.get_calendars() takes the calendar-home-set without the
         Principal setter, and must relocate the client root the same way,
@@ -2714,10 +2809,8 @@ END:VCALENDAR"""
         """save(only_this_recurrence=None) calls _create() rather than raising when master absent."""
         event, _ = self._make_orphan_event()
         created = []
-        event._create = (
-            lambda id=None, path=None, retry_on_failure=True, precondition="auto", wildcard=None: (
-                created.append(True)
-            )
+        event._create = lambda id=None, path=None, precondition="auto", wildcard=None: (
+            created.append(True)
         )
         event.save(only_this_recurrence=None)
         assert created, "_create() must be called (PUT as-is) when master not found"
@@ -2726,10 +2819,8 @@ END:VCALENDAR"""
         """save(only_this_recurrence=False) skips the master lookup entirely and PUTs directly."""
         event, mock_calendar = self._make_orphan_event()
         created = []
-        event._create = (
-            lambda id=None, path=None, retry_on_failure=True, precondition="auto", wildcard=None: (
-                created.append(True)
-            )
+        event._create = lambda id=None, path=None, precondition="auto", wildcard=None: (
+            created.append(True)
         )
         event.save(only_this_recurrence=False)
         mock_calendar.get_event_by_uid.assert_not_called()
@@ -2744,8 +2835,8 @@ END:VCALENDAR"""
         created = []
         original_create = CalendarObjectResource._create
         CalendarObjectResource._create = (
-            lambda self_, id=None, path=None, retry_on_failure=True, precondition="auto", wildcard=None: (
-                created.append(True)
+            lambda self_, id=None, path=None, precondition="auto", wildcard=None: created.append(
+                True
             )
         )
         try:
@@ -2773,8 +2864,8 @@ END:VCALENDAR"""
         with mock.patch.object(
             CalendarObjectResource,
             "_create",
-            lambda self_, id=None, path=None, retry_on_failure=True, precondition="auto", wildcard=None: (
-                created.append(self_)
+            lambda self_, id=None, path=None, precondition="auto", wildcard=None: created.append(
+                self_
             ),
         ):
             event.save()
@@ -2808,7 +2899,6 @@ END:VCALENDAR"""
             self_,
             id=None,
             path=None,
-            retry_on_failure=True,
             precondition="auto",
             wildcard=None,
         ):
@@ -3297,9 +3387,7 @@ class TestSequenceOnSave:
         with mock.patch.object(
             CalendarObjectResource,
             "_create",
-            lambda self_, id=None, path=None, retry_on_failure=True, precondition="auto", wildcard=None: (
-                put.append(self_)
-            ),
+            lambda self_, id=None, path=None, precondition="auto", wildcard=None: put.append(self_),
         ):
             func()
         assert len(put) == 1
@@ -3315,7 +3403,6 @@ class TestSequenceOnSave:
             self_,
             id=None,
             path=None,
-            retry_on_failure=True,
             precondition="auto",
             wildcard=None,
         ):
@@ -7961,28 +8048,25 @@ class TestConditionalWrite:
         assert exc.value.status == first_status
         assert [method for method, _ in sent] == ["PUT"]
 
-    def test_save_preserves_refusal_when_vobject_cannot_parse(self, base, monkeypatch):
-        import vobject
-
-        event, sent = self._event(base, status=403)
-        monkeypatch.setattr(
-            event,
-            "get_vobject_instance",
-            mock.Mock(side_effect=vobject.base.ParseError("cannot parse")),
-        )
+    @pytest.mark.parametrize("first_status", [400, 403, 409])
+    def test_save_does_not_retry_client_error(self, base, first_status):
+        """The second PUT would send the same bytes, and only its answer
+        would reach the caller, ref
+        https://github.com/python-caldav/caldav/issues/847"""
+        event, sent = self._event(base, status=[first_status, 204])
         with pytest.raises(error.PutError) as exc:
             self._save(event)
-        assert exc.value.status == 403
+        assert exc.value.status == first_status
         assert [method for method, _ in sent] == ["PUT"]
 
-    def test_save_precondition_etag_kept_on_retry(self, base) -> None:
+    def test_save_precondition_etag_on_refused_save(self, base) -> None:
         event, sent = self._event(base, schedule_tag='"stag-1"', status=[400, 204])
-        self._save(event, precondition="etag")
+        with pytest.raises(error.PutError):
+            self._save(event, precondition="etag")
         puts = [headers for method, headers in sent if method == "PUT"]
-        assert len(puts) == 2
-        for headers in puts:
-            assert headers["if-match"] == '"etag-a"'
-            assert "if-schedule-tag-match" not in headers
+        assert len(puts) == 1
+        assert puts[0]["if-match"] == '"etag-a"'
+        assert "if-schedule-tag-match" not in puts[0]
 
     def test_save_precondition_etag_kept_on_recurrence_merge(self, base) -> None:
         """Saving one recurrence PUTs the master, which carries its own tags."""
@@ -8959,13 +9043,13 @@ class TestPreconditionsOnOtherStatuses:
             self._run(event.save())
         assert isinstance(exc_info.value, error.ScheduleTagMismatchError)
 
-    def test_put_409_without_precondition_is_retried_once(self, base) -> None:
+    def test_put_409_without_precondition_is_not_retried(self, base) -> None:
         client, sent = self._client(base, 409)
         event = self._event(client)
         with pytest.raises(error.PutError) as exc_info:
             self._run(event.save())
         assert not isinstance(exc_info.value, error.UidConflictError)
-        assert [m for m, _ in sent] == ["PUT", "PUT"]
+        assert [m for m, _ in sent] == ["PUT"]
 
     @mock.patch("caldav.davclient.requests.Session.request")
     def test_put_403_body_reaches_uid_conflict(self, mocked) -> None:
@@ -9567,11 +9651,11 @@ class TestNoOverwriteIfNoneMatch(_SaveRequests):
             self._run(self._event(client).save(no_overwrite=True))
         assert [m for m, _ in sent] == ["PUT"]
 
-    def test_plain_save_bad_request_still_retried(self, base) -> None:
+    def test_plain_save_bad_request_not_retried(self, base) -> None:
         client, sent = self._client(base, put_status=400, features=self.NO_UID_CONFLICT)
         with pytest.raises(error.PutError):
             self._run(self._event(client).save())
-        assert [m for m, _ in sent] == ["PUT", "PUT"]
+        assert [m for m, _ in sent] == ["PUT"]
 
 
 EV1_MULTISTATUS = (

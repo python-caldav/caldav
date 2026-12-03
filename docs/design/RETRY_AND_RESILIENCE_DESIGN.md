@@ -71,7 +71,7 @@ wild from plann's panic postponement.  That saves many tasks in a row, but one
 at a time, and Xandikos frees the lock before it answers, so plann cannot
 collide with itself: some other writer was busy at the same moment, and which
 one is unknown.  A burst of saves only makes such a collision more likely.
-The library already retried that PUT, but at once (see §4.6), so the lock was
+The library used to retry that PUT, but at once (see §4.6), so the lock was
 still held and the 423 reached the caller.  Two cases where retrying does not
 help: a real `LOCK` held by another client, which lasts until that client
 unlocks or the lock times out, which may be minutes; and a stale `index.lock`
@@ -527,20 +527,18 @@ is unaffected by all of this, and niquests' `LeakyBucketLimiter` /
 `TokenBucketLimiter` are the obvious home for it if it ever moves into the
 library.
 
-### 4.6 The immediate PUT retry in `_post_put`
+### 4.6 The immediate PUT retry in `_post_put` (removed)
 
-Separate from all of the above, `CalendarObjectResource._post_put()` retries a
-failed PUT once, at once and without a sleep, when vobject is installed.  It
-is meant for data that the server rejected and that vobject's cleanup might
-fix (https://github.com/python-caldav/caldav/issues/43), but it fires on
-almost any status that is not 2xx or 3xx: only a UID conflict, a 412 and a
-save sent with a wildcard (`If-None-Match: *` / `If-Match: *`) are left
-alone.  On a 423 (or a 503 without `Retry-After`, which
-`raise_if_rate_limited()` lets through) it only sends the same PUT into the same
-lock.  Its other problem, that the first answer is hidden from the caller, is
-https://github.com/python-caldav/caldav/issues/847.  Whatever is decided there,
-the immediate retry should leave the statuses of class (C) alone, so that the
-retry logic of this design is the only one that acts on them.
+`CalendarObjectResource._post_put()` used to retry a failed PUT once, at once
+and without a sleep, when vobject was installed.  It was meant for data that
+the server rejected and that vobject's cleanup might fix
+(https://github.com/python-caldav/caldav/issues/43), but by then the cleanup no
+longer touched the body: the second PUT sent the same bytes, into the same
+lock on a 423, and hid the first answer from the caller
+(https://github.com/python-caldav/caldav/issues/847).  It is gone, 5xx first
+and then every status, so a failed PUT reaches the caller unchanged and the
+retry logic of this design is the only one that can act on the statuses of
+class (C).
 
 ## 5. Consequences for PR #648
 

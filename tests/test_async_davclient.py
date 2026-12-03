@@ -15,6 +15,8 @@ import pytest
 from caldav.async_davclient import AsyncDAVClient, DAVResponse, get_davclient
 from caldav.lib import error
 
+from .multi_home_set_fixtures import MULTI_HOME_SHARED_HOME_FAILURES
+
 # Sample XML responses for testing
 SAMPLE_MULTISTATUS_XML = b"""<?xml version="1.0" encoding="utf-8" ?>
 <d:multistatus xmlns:d="DAV:" xmlns:cal="urn:ietf:params:xml:ns:caldav">
@@ -1851,6 +1853,95 @@ class TestAsyncPrincipalCalendar:
         ):
             with pytest.raises(error.NotFoundError):
                 await principal.calendar(name="Wanted")
+
+
+class TestAsyncGetCalendarsMultipleHomeSets:
+    """Async twin of the sync tests of a calendar-home-set with several
+    hrefs, ref https://github.com/python-caldav/caldav/issues/888"""
+
+    @staticmethod
+    def _client(**answer_options):
+        from .multi_home_set_fixtures import MULTI_HOME_ROOT, multi_home_answer
+
+        client = AsyncDAVClient(url=MULTI_HOME_ROOT)
+        client.requests = []
+
+        async def fake_request(url, method="GET", body="", headers=None):
+            client.requests.append(str(url))
+            status, xml = multi_home_answer(url, **answer_options)
+            return DAVResponse(create_mock_response(xml.encode(), status_code=status))
+
+        client.request = fake_request
+        return client
+
+    @pytest.mark.asyncio
+    async def test_get_calendars_lists_every_home(self) -> None:
+        from caldav.collection import Principal
+
+        from .multi_home_set_fixtures import (
+            MULTI_HOME_EXPECTED_CALENDARS,
+            MULTI_HOME_EXPECTED_REQUESTS,
+            MULTI_HOME_PRINCIPAL_URL,
+            canonical,
+        )
+
+        client = self._client()
+        principal = Principal(client=client, url=MULTI_HOME_PRINCIPAL_URL)
+        calendars = await client.get_calendars(principal)
+        assert canonical(c.url for c in calendars) == canonical(MULTI_HOME_EXPECTED_CALENDARS)
+        assert canonical(client.requests) == canonical(MULTI_HOME_EXPECTED_REQUESTS)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("shared_status", MULTI_HOME_SHARED_HOME_FAILURES)
+    async def test_get_calendars_skips_failing_shared_home(self, shared_status) -> None:
+        from caldav.collection import Principal
+
+        from .multi_home_set_fixtures import (
+            MULTI_HOME_EXPECTED_CALENDARS,
+            MULTI_HOME_EXPECTED_REQUESTS,
+            MULTI_HOME_PRINCIPAL_URL,
+            canonical,
+        )
+
+        client = self._client(shared_status=shared_status)
+        auth = (client.auth, client.auth_type)
+        principal = Principal(client=client, url=MULTI_HOME_PRINCIPAL_URL)
+        calendars = await client.get_calendars(principal)
+        assert canonical(c.url for c in calendars) == canonical(MULTI_HOME_EXPECTED_CALENDARS[:1])
+        assert canonical(client.requests) == canonical(MULTI_HOME_EXPECTED_REQUESTS)
+        assert (client.auth, client.auth_type) == auth
+
+    @pytest.mark.asyncio
+    async def test_get_calendars_duplicate_home(self) -> None:
+        from caldav.collection import Principal
+
+        from .multi_home_set_fixtures import (
+            MULTI_HOME_EXPECTED_CALENDARS,
+            MULTI_HOME_EXPECTED_REQUESTS,
+            MULTI_HOME_PRINCIPAL_URL,
+            canonical,
+        )
+
+        client = self._client(duplicate_home=True)
+        principal = Principal(client=client, url=MULTI_HOME_PRINCIPAL_URL)
+        calendars = await client.get_calendars(principal)
+        assert canonical(c.url for c in calendars) == canonical(MULTI_HOME_EXPECTED_CALENDARS)
+        assert canonical(client.requests) == canonical(MULTI_HOME_EXPECTED_REQUESTS)
+
+    @pytest.mark.asyncio
+    async def test_calendar_home_set_is_own_home(self) -> None:
+        from caldav.collection import Principal
+
+        from .multi_home_set_fixtures import (
+            MULTI_HOME_OWN_HOME_URL,
+            MULTI_HOME_PRINCIPAL_URL,
+            canonical,
+        )
+
+        client = self._client()
+        principal = Principal(client=client, url=MULTI_HOME_PRINCIPAL_URL)
+        home_set = await principal._async_get_calendar_home_set()
+        assert canonical([home_set.url]) == canonical([MULTI_HOME_OWN_HOME_URL])
 
 
 class TestAsyncGetCalendarsWithoutHomeSet:
