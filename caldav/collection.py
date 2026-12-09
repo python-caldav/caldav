@@ -13,6 +13,7 @@ A SynchronizableCalendarObjectCollection contains a local copy of objects from a
 import inspect
 import logging
 import re
+import struct
 import uuid
 import warnings
 from collections.abc import Generator
@@ -24,6 +25,8 @@ from typing import TYPE_CHECKING, Any, Optional, TypeVar
 from urllib.parse import ParseResult, SplitResult, quote, unquote, urlparse, urlunparse
 
 import icalendar
+from icalendar_searcher import cut_freebusy
+from lxml.etree import XMLSyntaxError
 
 if TYPE_CHECKING:
     from icalendar import vCalAddress
@@ -52,7 +55,9 @@ from .davobject import DAVObject
 from .elements import cdav, dav
 from .lib import error, vcal
 from .lib.error import errmsg
+from .lib.namespace import ns
 from .lib.python_utilities import to_wire
+from .lib.time_range import TIME_RANGE_MARGIN, to_utc_datetime, widen
 from .lib.url import URL, normalise_path, quote_href
 from .response import _status_to_code
 
@@ -243,6 +248,54 @@ def _extract_calendar_home_sets_from_results(
             hrefs = home_set if isinstance(home_set, list) else [home_set]
             return [_sanitize_calendar_home_set_url(h, features=features) for h in hrefs]
     return []
+
+
+def _freebusy_query(start: datetime | None, end: datetime | None) -> cdav.FreeBusyQuery:
+    return cdav.FreeBusyQuery() + [cdav.TimeRange(start, end)]
+
+
+## the conditions of RFC 4791 (sections 7.8 and 7.10) that another range may meet
+_RANGE_PRECONDITIONS = {
+    ns("D", "number-of-matches-within-limits"),
+    ns("C", "min-date-time"),
+    ns("C", "max-date-time"),
+}
+
+## the exceptions icalendar 6.2 to 7.3 raise for data they can't read or write, OSError
+## on Python 3.10 to 3.12 for a TZID that is a directory, like Europe, and struct.error
+## for a TZID whose file in the time zone database is broken
+_ICALENDAR_ERRORS = (
+    error.ResponseError,
+    ValueError,
+    TypeError,
+    AttributeError,
+    OverflowError,
+    OSError,
+    RecursionError,
+    AssertionError,
+    LookupError,
+    struct.error,
+)
+
+
+def _repeats_parameters(parts: list[icalendar.Component], limit: int) -> bool:
+    """True if the parameters of the FREEBUSY periods have more than limit
+    characters.  icalendar writes those of a line again for each of its periods,
+    so a small answer could become a huge one."""
+    for part in parts:
+        periods = part.get("FREEBUSY", [])
+        for period in periods if isinstance(periods, list) else [periods]:
+            limit -= len(str(getattr(period, "params", "")))
+            if limit < 0:
+                return True
+    return False
+
+
+def _may_depend_on_range(err: Exception) -> bool:
+    """False for an error that a query for any other range would get too"""
+    if isinstance(err, error.AuthorizationError):
+        return not _RANGE_PRECONDITIONS.isdisjoint(err.preconditions)
+    return not isinstance(err, (error.NotFoundError, error.RateLimitError))
 
 
 class CalendarSet(DAVObject):
@@ -775,6 +828,9 @@ class Principal(DAVObject):
     ) -> "dict[str, FreeBusy] | Coroutine[Any, Any, dict]":
         """Sends a freebusy-request for some attendee to the server
         as per RFC6638.
+
+        The answer for each attendee is returned as the server sent it,
+        unlike that of :meth:`Calendar.freebusy_request`.
 
         For async clients, returns a coroutine that must be awaited.
         """
@@ -2093,27 +2149,133 @@ class Calendar(DAVObject):
         )
 
     def freebusy_request(
-        self, start: datetime, end: datetime
+        self,
+        start: datetime | _date | None,
+        end: datetime | _date | None,
+        compatibility_workarounds: bool = True,
     ) -> "FreeBusy | Coroutine[Any, Any, FreeBusy]":
         """
         Search the calendar, but return only the free/busy information.
 
+        As for a time-range search, the server is asked for a day more on
+        each side, and the answer is cut back to the range: sabre/dav
+        (Nextcloud, Baikal, Davis) and DAViCal look for all-day events and
+        floating times as if they were in UTC, also when the calendar has
+        a time zone, and leave out those only in the range in that time
+        zone.
+
+        Each VFREEBUSY of the answer is cut on its own with
+        :func:`icalendar_searcher.cut_freebusy`: the FREEBUSY lines have
+        one period each, in UTC, cut to the range and sorted, DTSTART and
+        DTEND are cut to the range or added, and a DURATION is dropped.
+        Any other component of the answer, which RFC4791 section 7.10
+        doesn't allow there, is kept as it is.
+
+        If the server refuses the query for the wider range, or its answer
+        can't be read, cut or written or would become many times longer, it
+        is asked again for exactly the range, and that answer is returned as
+        the server sent it.  This is the case for the one VFREEBUSY per busy
+        time Radicale 3.2.3 to 3.8.1 sends, and for busy times that are
+        floating or have a TZID that isn't in the time zone database.  An
+        error that has nothing to do with the range is raised, such as one
+        for a missing calendar or permission or a lost connection.  A range
+        that doesn't end after it starts, which RFC4791 section 9.9 doesn't
+        allow, is only asked for as it is.
+
         Args:
-          start : defaults to datetime.today().
-          end : same as above.
+          start : start of the range, a datetime, taken to the second and
+            as local time if it has no time zone, or a date, taken as its
+            start in UTC.  None leaves it open, which RFC4791 section 9.9
+            allows for start or end but not both; sabre/dav (Nextcloud,
+            Baikal) refuses an open start or end.  The answer isn't cut on
+            an open side.
+          end : end of the range, as for start.
+          compatibility_workarounds : when False, the server is asked for
+            exactly the range, and the answer is returned as it sent it.
 
         Returns:
           FreeBusy object (or a coroutine for async clients)
         """
-        root = cdav.FreeBusyQuery() + [cdav.TimeRange(start, end)]
+        utc_start, utc_end = (None if ts is None else to_utc_datetime(ts) for ts in (start, end))
+        widened = None
+        if compatibility_workarounds and (
+            utc_start is None or utc_end is None or utc_start < utc_end
+        ):
+            widened = widen(utc_start, utc_end, TIME_RANGE_MARGIN)
         if self.is_async_client:
-            return self._async_freebusy_request(root)
-        response = self._query(root, 1, "report")
+            return self._async_freebusy_request(utc_start, utc_end, widened)
+        if widened is not None:
+            try:
+                response = self._query(_freebusy_query(*widened), 1, "report")
+            except (error.DAVError, XMLSyntaxError) as err:
+                if not _may_depend_on_range(err):
+                    raise
+                log.debug("The wider free-busy query to %s failed: %s", self.url, err)
+            else:
+                freebusy = self._cut_freebusy(response, utc_start, utc_end)
+                if freebusy is not None:
+                    return freebusy
+        response = self._query(_freebusy_query(utc_start, utc_end), 1, "report")
         return FreeBusy(self, response.raw)
 
-    async def _async_freebusy_request(self, root) -> "FreeBusy":
-        response = await self._query(root, 1, "report")
+    async def _async_freebusy_request(
+        self,
+        start: datetime | None,
+        end: datetime | None,
+        widened: tuple[datetime | None, datetime | None] | None,
+    ) -> "FreeBusy":
+        if widened is not None:
+            try:
+                response = await self._query(_freebusy_query(*widened), 1, "report")
+            except (error.DAVError, XMLSyntaxError) as err:
+                if not _may_depend_on_range(err):
+                    raise
+                log.debug("The wider free-busy query to %s failed: %s", self.url, err)
+            else:
+                freebusy = self._cut_freebusy(response, start, end)
+                if freebusy is not None:
+                    return freebusy
+        response = await self._query(_freebusy_query(start, end), 1, "report")
         return FreeBusy(self, response.raw)
+
+    def _cut_freebusy(
+        self, response: Any, start: datetime | None, end: datetime | None
+    ) -> "FreeBusy | None":
+        """The answer to a free-busy-query for a wider range, cut to the
+        range, or None if icalendar can't read or write it, would write
+        it many times longer, or it can't be cut."""
+        try:
+            freebusy = FreeBusy(self, response.raw)
+            calendar = vcal.parse_ical(freebusy.data, context=freebusy.url)
+            everything = calendar.walk()
+        except _ICALENDAR_ERRORS as err:
+            log.debug("The free-busy answer from %s can't be read: %s", self.url, err)
+            return None
+        if not isinstance(calendar, icalendar.Calendar):
+            return None
+        parts = calendar.subcomponents
+        found = [part for part in parts if part.name == "VFREEBUSY"]
+        ## one inside of another component isn't iCalendar and wouldn't be cut
+        if not found or len(found) != sum(part.name == "VFREEBUSY" for part in everything):
+            return None
+        if _repeats_parameters(everything, 10 * len(freebusy.data)):
+            log.debug("The free-busy answer from %s repeats long parameters", self.url)
+            return None
+        try:
+            calendar.subcomponents = [
+                cut_freebusy(part, start, end) if part.name == "VFREEBUSY" else part
+                for part in parts
+            ]
+        except ValueError as err:
+            log.debug("The free-busy answer from %s can't be cut: %s", self.url, err)
+            return None
+        try:
+            calendar.to_ical()
+        except _ICALENDAR_ERRORS as err:
+            log.debug("The free-busy answer from %s can't be written: %s", self.url, err)
+            return None
+        freebusy.icalendar_instance = calendar
+        return freebusy
 
     def get_todos(
         self,
