@@ -813,6 +813,11 @@ hence, "fragile".
             "default": {"support": "full"},
             "links": ["https://datatracker.ietf.org/doc/html/rfc4791#section-9.7"],
         },
+        "search.text.negate": {
+            "description": "A text-match with negate-condition=\"yes\" (RFC 4791 section 9.7.5) matches where the same text-match without it does not: a prop-filter on SUMMARY with a negated text-match finds the events whose SUMMARY does not contain the text.  'unsupported' when the attribute is ignored and the un-negated result set comes back: the complement of what was asked for, which nothing in the answer gives away.  'broken' when another set comes back, such as every event or none; 'ungraceful' when the query is refused.  'unknown' where a plain text-match does not find just the one event it should, so there is nothing to compare with (Ox and Robur ignore it, Bedework 3 and 5 find nothing).  SOGo ignores it too, except on UID, so its 'unsupported' was measured by hand on a UID text-match rather than by the probe.  Events with a CLASS other than PUBLIC are not counted: Zimbra matches no text-match against them, plain or negated.  Where it is not set, it takes the value of search.text, as sub-features do.  Correctness of a library path depends on it, but the library does not consult this hint yet: where search.text is supported, a todo search with include_completed=False sends a negated text-match on STATUS to the server.  search() checks the negated operators (!contains, !=) client-side whatever this says (https://github.com/python-caldav/caldav/issues/568).",
+            "default": {"support": "full"},
+            "links": ["https://datatracker.ietf.org/doc/html/rfc4791#section-9.7.5"],
+        },
         "search.text.category": {
             "description": "Search for category should work.  This is not explicitly specified in RFC4791, but covered in section 9.7.5.  No examples targets categories explicitly, but there are some text match examples in section 7.8.6 and following sections",
             ## Independent feature (directly probed): the default marks it so the
@@ -2029,6 +2034,13 @@ zimbra_8_8 = {
     'sync-token': {'support': 'fragile'},
     'search.is-not-defined': {'support': 'unsupported'},
     'search.text': {'support': 'unsupported'},
+    ## Overrides search.text above: Zimbra's text-match compares whole
+    ## values, and the probe's one-word SUMMARY is a whole value; the
+    ## negation is honoured.  Probed 2026-12-09 by caldav-server-tester.
+    ## Only for PUBLIC events: Zimbra matches no text-match, plain or
+    ## negated, against a CLASS other than PUBLIC, and the probe leaves
+    ## those out.  zimbra_10_1 inherits this unprobed; only 8.8 was probed.
+    "search.text.negate": {"support": "full"},
     "search.recurrences.includes-implicit.infinite-scope": False,
     # sometimes throws a 500
     'search.text.category': {'support': 'ungraceful'},
