@@ -1594,6 +1594,38 @@ class TestCombinedIsLogicalAndWorkaround:
         assert len(results) == 1, f"Expected 1 result, got {len(results)}: {summaries}"
         assert "Special" in summaries[0]
 
+    def test_post_filter_false_sends_query_as_asked(self) -> None:
+        """With post_filter=False the property filters stay in the REPORT and
+        the server's answer is returned unfiltered, as for every other
+        workaround."""
+        from lxml import etree
+
+        client, cal = self._make_calendar_with_features()
+        objects = [
+            Event(
+                client=client, url=f"https://cal.example.com/cal/{name}.ics", data=data, parent=cal
+            )
+            for name, data in (("special", SPECIAL_EVENT), ("unrelated", UNRELATED_EVENT))
+        ]
+        cal._request_report_build_resultlist = mock.Mock(return_value=(mock.MagicMock(), objects))
+
+        start = datetime(2024, 6, 15, 0, 0, tzinfo=timezone.utc)
+        end = datetime(2024, 6, 16, 0, 0, tzinfo=timezone.utc)
+        searcher = CalDAVSearcher(event=True, start=start, end=end)
+        searcher.add_property_filter("SUMMARY", "Special", operator="contains")
+
+        results = searcher.search(cal, post_filter=False)
+
+        assert len(results) == 2
+        bodies = [
+            etree.tostring(call.args[0].xmlelement())
+            for call in cal._request_report_build_resultlist.call_args_list
+        ]
+        assert bodies
+        for body in bodies:
+            assert b'prop-filter name="SUMMARY"' in body
+            assert b">Special<" in body
+
 
 class TestExactMatchOperator:
     """operator='==' must be enforced client-side via post-filtering.

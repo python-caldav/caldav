@@ -867,7 +867,11 @@ class CalDAVSearcher(Searcher):
 
         ## special compatibility-case for servers that does not
         ## support combined searches very well
-        if cw and not calendar.client.features.is_supported("search.combined-is-logical-and"):
+        if (
+            cw
+            and not calendar.client.features.is_supported("search.combined-is-logical-and")
+            and post_filter is not False
+        ):
             if self.start or self.end:
                 if self._property_filters:
                     clone = self._clone_without_filters(clear_all_filters=True)
