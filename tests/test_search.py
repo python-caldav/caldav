@@ -1627,6 +1627,156 @@ class TestCombinedIsLogicalAndWorkaround:
             assert b">Special<" in body
 
 
+class TestUidFilterWithoutTextSearch:
+    """Where search.text is unsupported but search.text.uid is supported
+    (the Zimbra and Bedework profiles), the UID filter stays in the REPORT
+    while the other text filters are left out and decided client-side.
+    Issue #892."""
+
+    _events = {"first": "Morning meeting", "second": "Evening meeting"}
+
+    def _calendar(self, uid_support: str | None, profile: dict | None = None):
+        from lxml import etree
+
+        from caldav import Calendar
+        from caldav.compatibility_hints import FeatureSet
+
+        if profile is None:
+            profile = {"search.text": "unsupported"}
+            if uid_support is not None:
+                profile["search.text.uid"] = uid_support
+        client = DAVClient(url="https://cal.example.com/")
+        client.features = FeatureSet(profile)
+        cal = Calendar(client=client, url="https://cal.example.com/cal/")
+        objects = [
+            Event(
+                client=client,
+                url=f"https://cal.example.com/cal/{uid}.ics",
+                data=(
+                    "BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//Test//Test//EN\n"
+                    f"BEGIN:VEVENT\nUID:{uid}\nDTSTAMP:20240101T120000Z\n"
+                    "DTSTART:20240615T140000Z\nDTEND:20240615T150000Z\n"
+                    f"SUMMARY:{summary}\nEND:VEVENT\nEND:VCALENDAR"
+                ),
+                parent=cal,
+            )
+            for uid, summary in self._events.items()
+        ]
+
+        def report(query, *args, **kwargs):
+            """The server ignores every text filter but the one on UID"""
+            body = etree.tostring(query.xmlelement())
+            if b'prop-filter name="UID"' not in body:
+                return (mock.MagicMock(), objects)
+            return (
+                mock.MagicMock(),
+                [o for o in objects if f">{o.icalendar_component['UID']}<".encode() in body],
+            )
+
+        cal._request_report_build_resultlist = mock.Mock(side_effect=report)
+        ## No fetch of <uid>.ics by get_object_by_uid
+        client.request = mock.Mock(side_effect=AssertionError("unexpected request"))
+        return cal
+
+    @staticmethod
+    def _bodies(cal) -> list[bytes]:
+        from lxml import etree
+
+        bodies = [
+            etree.tostring(call.args[0].xmlelement())
+            for call in cal._request_report_build_resultlist.call_args_list
+        ]
+        assert bodies
+        return bodies
+
+    @staticmethod
+    def _uids(results) -> set[str]:
+        return {str(r.icalendar_component["UID"]) for r in results}
+
+    @pytest.mark.parametrize("uid_support", ["full", "quirk"])
+    def test_uid_filter_kept(self, uid_support: str) -> None:
+        cal = self._calendar(uid_support)
+        results = cal.search(event=True, uid="first")
+        assert self._uids(results) == {"first"}
+        bodies = self._bodies(cal)
+        assert len(bodies) == 1
+        assert b'prop-filter name="UID"' in bodies[0]
+        assert b">first<" in bodies[0]
+
+    def test_uid_kept_other_text_filters_left_out(self) -> None:
+        cal = self._calendar("full")
+        assert self._uids(cal.search(event=True, uid="first", summary="Evening")) == set()
+        assert self._uids(cal.search(event=True, uid="second", summary="Evening")) == {"second"}
+        for body in self._bodies(cal):
+            assert b'prop-filter name="UID"' in body
+            assert b"SUMMARY" not in body
+
+    def test_summary_filter_left_out(self) -> None:
+        cal = self._calendar("full")
+        results = cal.search(event=True, summary="Evening")
+        assert self._uids(results) == {"second"}
+        for body in self._bodies(cal):
+            assert b"text-match" not in body
+
+    @pytest.mark.parametrize("uid_support", [None, "unsupported"])
+    def test_uid_filter_left_out_without_uid_search(self, uid_support: str | None) -> None:
+        cal = self._calendar(uid_support)
+        results = cal.search(event=True, uid="first")
+        assert self._uids(results) == {"first"}
+        for body in self._bodies(cal):
+            assert b"text-match" not in body
+
+    def test_get_object_by_uid_sends_uid_filter(self) -> None:
+        cal = self._calendar("full")
+        obj = cal.get_object_by_uid("second")
+        assert str(obj.icalendar_component["UID"]) == "second"
+        bodies = self._bodies(cal)
+        ## one query per component type
+        assert len(bodies) == 3
+        for body in bodies:
+            assert b'prop-filter name="UID"' in body
+            assert b">second<" in body
+
+    @pytest.mark.parametrize("profile", [None, "zimbra_8_8", "zimbra_10_1", "bedework_5_0_0"])
+    def test_get_object_by_uid_miss_downloads_nothing(self, profile: str | None) -> None:
+        """An empty answer to the UID query is a genuine miss: no retry
+        without the UID filter, which would download the whole calendar."""
+        from caldav import compatibility_hints
+
+        cal = self._calendar("full", profile and getattr(compatibility_hints, profile))
+        with pytest.raises(error.NotFoundError):
+            cal.get_object_by_uid("missing")
+        bodies = self._bodies(cal)
+        for body in bodies:
+            assert b'prop-filter name="UID"' in body
+            assert b">missing<" in body
+        if profile is None:
+            ## one query per component type, as for a hit
+            assert len(bodies) == 3
+
+    @pytest.mark.parametrize("uid", ["first", "missing"])
+    def test_uid_filter_left_out_with_search_cache_delay(self, uid: str) -> None:
+        """Where the search index lags behind (search-cache delay, Bedework
+        3.10), an empty UID answer may be the lag and would be retried
+        without the filter anyway: one download of the calendar instead."""
+        cal = self._calendar(
+            None,
+            {
+                "search.text": "unsupported",
+                "search.text.uid": "full",
+                "search-cache": {"behaviour": "delay", "delay": 3},
+            },
+        )
+        if uid == "missing":
+            with pytest.raises(error.NotFoundError):
+                cal.get_object_by_uid(uid)
+        else:
+            assert str(cal.get_object_by_uid(uid).icalendar_component["UID"]) == uid
+        bodies = self._bodies(cal)
+        assert len(bodies) == 1
+        assert b"text-match" not in bodies[0]
+
+
 class TestExactMatchOperator:
     """operator='==' must be enforced client-side via post-filtering.
 
