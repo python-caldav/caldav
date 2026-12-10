@@ -1339,10 +1339,12 @@ class TestCompTypeOptionalPropFilter:
         self, mock_client: DAVClient, mock_url: str
     ) -> None:
         """When no comp-type yields anything, "insist" still retries without the
-        text filter on a server whose profile says its text search fails."""
+        text filter on a server whose profile says its UID search fails."""
         from caldav.compatibility_hints import FeatureSet
 
-        mock_client.features = FeatureSet({"search.text.case-sensitive": "unsupported"})
+        mock_client.features = FeatureSet(
+            {"search.text.case-sensitive": "unsupported", "search.text.uid": "broken"}
+        )
         calls = []
         calendar = mock.Mock()
         calendar.client = mock_client
@@ -1439,12 +1441,17 @@ class TestCompTypeOptionalPropFilter:
     def test_insist_missing_uid_falls_back_without_case_sensitive_search(
         self, mock_client: DAVClient, mock_url: str
     ) -> None:
-        """The UID filter is sent with the i;octet collation.  A server that
-        does not support it (CCS) may match nothing, so "insist" still retries
-        without the filter there."""
+        """The UID filter is sent with the i;octet collation.  Where the
+        profile says UID search fails too, an empty answer may be the
+        server failing, so "insist" still retries without the filter there.
+        (Where search.text.uid is supported, the empty answer is trusted:
+        that probe sends the same i;octet query.)"""
         calls = []
         calendar, searcher = self._missing_uid_search(
-            mock_client, mock_url, calls, {"search.text.case-sensitive": "unsupported"}
+            mock_client,
+            mock_url,
+            calls,
+            {"search.text.case-sensitive": "unsupported", "search.text.uid": "broken"},
         )
         searcher.search(calendar, post_filter=True, _hacks="insist")
 
@@ -1753,6 +1760,43 @@ class TestUidFilterWithoutTextSearch:
         if profile is None:
             ## one query per component type, as for a hit
             assert len(bodies) == 3
+
+    @pytest.mark.parametrize(
+        "profile",
+        [
+            {"search.text": "full", "search.text.case-sensitive": "unknown"},
+            {
+                "search.text": "full",
+                "search.text.case-sensitive": "unknown",
+                "search.text.uid": "full",
+            },
+            "zimbra_text_full",
+            "ccs",
+            "gmx",
+            "sogo",
+        ],
+    )
+    def test_get_object_by_uid_miss_trusted_with_text_search(self, profile) -> None:
+        """Where text search works but its case-sensitivity is unknown or
+        unsupported (Zimbra filtering on whole values), an empty answer to
+        a query on UID alone is still a genuine miss where search.text.uid
+        is supported: no retry without the UID filter."""
+        from caldav import compatibility_hints
+
+        if profile == "zimbra_text_full":
+            profile = compatibility_hints.zimbra_8_8 | {
+                "search.text": {"support": "full"},
+                "search.text.case-sensitive": {"support": "unknown"},
+                "search.text.case-insensitive": {"support": "unknown"},
+            }
+        elif isinstance(profile, str):
+            profile = getattr(compatibility_hints, profile)
+        cal = self._calendar(None, profile)
+        with pytest.raises(error.NotFoundError):
+            cal.get_object_by_uid("missing")
+        for body in self._bodies(cal):
+            assert b'prop-filter name="UID"' in body
+            assert b">missing<" in body
 
     @pytest.mark.parametrize("uid", ["first", "missing"])
     def test_uid_filter_left_out_with_search_cache_delay(self, uid: str) -> None:

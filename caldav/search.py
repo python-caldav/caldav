@@ -324,23 +324,22 @@ def _text_search_untrusted(features: Any, text_filters: Iterable[str] = ()) -> b
     Decides if ``_hacks="insist"`` retries without the text filters, which
     downloads everything and filters client-side.  Only a feature profile
     saying so makes it untrusted; the filter is sent with the i;octet
-    collation, hence search.text.case-sensitive (CCS lacks it).  A
+    collation, so without search.text.case-sensitive a miss proves nothing.  A
     search-cache delay counts too: until the index catches up, a text filter
     matches nothing while an unfiltered REPORT finds the object (purelymail).
     With no profile configured nothing says the text search is broken, and
     fetching the whole calendar on every miss is too disruptive to do on a guess.
 
     ``text_filters`` names the properties the query filters on.  A query on
-    UID alone is trusted where the profile says UID search works although
-    other text searches don't (Zimbra, Bedework): search() sends the UID
-    filter only there, and the one on its own (#892).
+    UID alone is trusted wherever the profile says UID search works, as
+    search.text.uid is probed with the query search() sends, i;octet and
+    all: also where other text searches fail (Zimbra, Bedework) or their
+    case-sensitivity is unknown or unsupported (#892).
     """
     if features.backward_compatibility_mode:
         return False
     if not features.is_supported("search.text.case-sensitive") and not (
-        set(text_filters) == {"uid"}
-        and not features.is_supported("search.text")
-        and features.is_supported("search.text.uid")
+        set(text_filters) == {"uid"} and features.is_supported("search.text.uid")
     ):
         return True
     return features.is_supported("search-cache", dict).get("behaviour", "normal") == "delay"
@@ -1095,8 +1094,8 @@ class CalDAVSearcher(Searcher):
                 return
 
             ## If _hacks=="insist" and still no results despite having text property
-            ## filters, the server may not support text search (e.g. CCS with i;octet
-            ## collation), or its search index may lag behind the writes (e.g.
+            ## filters, the server may not support text search (i;octet collation,
+            ## search.text.case-sensitive), or its search index may lag behind the writes (e.g.
             ## purelymail, for minutes).  Retry without the text filters and rely
             ## on client-side post_filter (which is guaranteed True in get_object_by_uid).
             ## Only on a server whose profile says its text search fails: anywhere
