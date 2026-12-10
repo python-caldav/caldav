@@ -745,7 +745,7 @@ class CalDAVSearcher(Searcher):
                 raise error.ReportError("can't expand without a date range")
 
         ## special compatibility-case for servers that do not support text search at all
-        ## (e.g. Zimbra and Robur, which ignore the filter and return everything).
+        ## (e.g. OX and Robur, which ignore the filter and return everything).
         ## Remove all text-value filters and rely on client-side post_filter instead.
         if (
             cw

@@ -820,9 +820,14 @@ hence, "fragile".
             "links": ["https://datatracker.ietf.org/doc/html/rfc4791#section-9.7"],
         },
         "search.text.negate": {
-            "description": "A text-match with negate-condition=\"yes\" (RFC 4791 section 9.7.5) matches where the same text-match without it does not: a prop-filter on SUMMARY with a negated text-match finds the events whose SUMMARY does not contain the text.  'unsupported' when the attribute is ignored and the un-negated result set comes back: the complement of what was asked for, which nothing in the answer gives away.  'broken' when another set comes back, such as every event or none; 'ungraceful' when the query is refused.  'unknown' where a plain text-match does not find just the one event it should, so there is nothing to compare with (Ox and Robur ignore it, Bedework 3 and 5 find nothing).  SOGo ignores it too, except on UID, so its 'unsupported' was measured by hand on a UID text-match rather than by the probe.  Events with a CLASS other than PUBLIC are not counted: Zimbra matches no text-match against them, plain or negated.  Where it is not set, it takes the value of search.text, as sub-features do.  Correctness of a library path depends on it, but the library does not consult this hint yet: where search.text is supported, a todo search with include_completed=False sends a negated text-match on STATUS to the server.  search() checks the negated operators (!contains, !=) client-side whatever this says (https://github.com/python-caldav/caldav/issues/568).",
+            "description": "A text-match with negate-condition=\"yes\" (RFC 4791 section 9.7.5) matches where the same text-match without it does not: a prop-filter on SUMMARY with a negated text-match finds the events whose SUMMARY does not contain the text.  'unsupported' when the attribute is ignored and the un-negated result set comes back: the complement of what was asked for, which nothing in the answer gives away.  'broken' when another set comes back, such as every event or none; 'ungraceful' when the query is refused.  'unknown' where a plain text-match does not find just the one event it should, so there is nothing to compare with (Ox and Robur ignore it, Bedework 3 and 5 find nothing).  SOGo ignores it too, except on UID, so its 'unsupported' was measured by hand on a UID text-match rather than by the probe.  Events with a CLASS other than PUBLIC are not counted: Zimbra matches no text-match against them, plain or negated (search.text.non-public).  Where it is not set, it takes the value of search.text, as sub-features do.  Correctness of a library path depends on it, but the library does not consult this hint yet: where search.text is supported, a todo search with include_completed=False sends a negated text-match on STATUS to the server.  search() checks the negated operators (!contains, !=) client-side whatever this says (https://github.com/python-caldav/caldav/issues/568).",
             "default": {"support": "full"},
             "links": ["https://datatracker.ietf.org/doc/html/rfc4791#section-9.7.5"],
+        },
+        "search.text.non-public": {
+            "description": "A text-match on SUMMARY matches an event whose CLASS is CONFIDENTIAL or PRIVATE (RFC 5545 section 3.8.1.3) as it matches any other: the probe stores one of each, with a one-word SUMMARY of its own, and searches for that word.  'unsupported' when such an event is never matched while an unfiltered listing has it, the behaviour naming the CLASS values: Zimbra matches no text-match on SUMMARY or DESCRIPTION against them, plain or negated, also for their owner, while a text-match on CLASS or UID finds them, and a read-only sharee gets them without SUMMARY and DESCRIPTION.  'broken' when the word finds other events; 'ungraceful' when the search is refused.  'unknown' where search.text does not work, or where a non-public event cannot be stored, or its CLASS is not kept.  Where it is not set, it takes the value of search.text, as sub-features do.  Where it is not supported, a client finds non-public events by text only by filtering client-side.",
+            "default": {"support": "full"},
+            "links": ["https://datatracker.ietf.org/doc/html/rfc5545#section-3.8.1.3"],
         },
         "search.text.category": {
             "description": "Search for category should work.  This is not explicitly specified in RFC4791, but covered in section 9.7.5.  No examples targets categories explicitly, but there are some text match examples in section 7.8.6 and following sections",
@@ -2006,7 +2011,7 @@ zimbra_8_8 = {
     "supported-task-modes": {"support": "unsupported", "behaviour": "neither the calendar home nor a calendar has CALDAV:supported-task-mode-set"},
     "save-load.icalendar.x-parameter": {"support": "unsupported", "behaviour": "X-CALDAV-SERVER-TESTER on SUMMARY is dropped, in an event"},
     "multiget.deleted": {"support": "broken", "behaviour": "a deleted object is still returned by a multiget, while a GET answers 404"},
-    ## Measured with caldav-server-tester, 2026-10-27: the UID filter works although search.text does not.
+    ## Measured with caldav-server-tester, 2026-10-27.
     'search.text.uid': {'support': 'full'},
     ## Measured with caldav-server-tester, 2026-10-19.
     "save.no-uid-conflict": {"support": "full"},
@@ -2085,13 +2090,35 @@ zimbra_8_8 = {
     ## One caldav-server-tester run on 2026-10-23 measured this ungraceful.
     'sync-token': {'support': 'fragile'},
     'search.is-not-defined': {'support': 'unsupported'},
-    'search.text': {'support': 'unsupported'},
-    ## Overrides search.text above: Zimbra's text-match compares whole
-    ## values, and the probe's one-word SUMMARY is a whole value; the
-    ## negation is honoured.  Probed 2026-12-09 by caldav-server-tester.
-    ## Only for PUBLIC events: Zimbra matches no text-match, plain or
-    ## negated, against a CLASS other than PUBLIC, and the probe leaves
-    ## those out.  zimbra_10_1 inherits this unprobed; only 8.8 was probed.
+    ## Measured with caldav-server-tester, 2026-12-10 (raw query, a control word finds nothing):
+    ## the text-match filters, but on whole values only.
+    'search.text': {'support': 'full'},
+    ## A text-match on SUMMARY or DESCRIPTION, plain or negated, never matches
+    ## an event with a CLASS other than PUBLIC, while UID and CLASS filters
+    ## find it.  Probably by design, and still preferred over fetching the
+    ## whole calendar on every text search.
+    'search.text.non-public': {'support': 'unsupported', 'behaviour': 'a text-match on SUMMARY never matches an event with CLASS:CONFIDENTIAL or CLASS:PRIVATE, which an unfiltered listing has'},
+    'search.text.substring': {'support': 'unsupported', 'behaviour': 'a text-match finds whole values only'},
+    ## Would inherit full from search.text; the tester measured it unknown.
+    ## Unsupported keeps the search split into one query per component type.
+    'search.text.comp-type-optional': {'support': 'unsupported'},
+    ## Not measured, and the server-side pending-task search would send
+    ## is-not-defined and negated STATUS filters, which Zimbra fails
+    ## (search.is-not-defined above).  Unknown keeps search(todo=True)
+    ## filtering pending tasks client-side, as before search.text was full.
+    ## (Either one suffices for that.  Unknown combined-is-logical-and also
+    ## sends a time-range search with text filters as a time-range-only query
+    ## and checks the text client-side.)
+    'search.combined-is-logical-and': {'support': 'unknown'},
+    'search.recurrences.includes-implicit.todo.pending': {'support': 'unknown'},
+    ## The case probes search a substring, so they cannot be measured here
+    'search.text.case-sensitive': {'support': 'unknown'},
+    'search.text.case-insensitive': {'support': 'unknown'},
+    ## The probe's one-word SUMMARY is a whole value, so the negation can
+    ## be measured, and it is honoured.  Probed 2026-12-09 by
+    ## caldav-server-tester.
+    ## Only for PUBLIC events: see search.text.non-public above; the probe
+    ## leaves the others out.  zimbra_10_1 inherits this unprobed; only 8.8 was probed.
     "search.text.negate": {"support": "full"},
     "search.recurrences.includes-implicit.infinite-scope": False,
     # sometimes throws a 500
