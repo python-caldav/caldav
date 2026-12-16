@@ -37,6 +37,7 @@ To try another release or a smaller install:
 ```
 
 - CalDAV: `http://localhost:8811/ucaldav/user/vbede/`
+- Task list: `http://localhost:8811/ucaldav/user/vbede/tasks/` (cal_id `tasks`)
 - User: `vbede` / `bedework` (all demo accounts share that password)
 - Web client: `http://localhost:8811/cal/`, Wildfly console: port 9990
 
@@ -78,6 +79,34 @@ with the details in its header:
   `--add-exports` plus a method JDK 18 removed).  It gets a JRE 17 carried in
   the image; without this every authenticated request returns 500.
 
+## Bedework makes vbede's task list at every start
+
+A client cannot make a collection that holds tasks (see the compatibility
+profile below), and the demo data gives `vbede` none.  Bedework does give every
+user one - a collection of its own `tasks` type, VTODO only, at
+`/ucaldav/user/<user>/tasks/` - but only to users created after that type was
+added, or when a calendar home is listed *read-write*.  CalDAV runs PROPFIND,
+GET and REPORT read-only, so a Depth:1 PROPFIND of the home only lists unsaved
+placeholders that 404 on a direct request.
+
+So once wildfly answers, `run.sh` sends the listing as a POST with
+`X-HTTP-Method-Override: PROPFIND`: Bedework honours the override, but its
+read-only check looks at the real method, so the PROPFIND handler runs
+read-write and Bedework's own provisioning saves the task list, in the database
+and in the search index (`polls`, `Notifications` and `.pendingInbox` with it).
+`start.sh` and the compose health check wait for `tasks/` to answer.  Tests and
+probes find it by its cal_id, `tasks`.
+
+The risk: this relies on the read-only check ignoring the override, which
+upstream may close one day.  The fallback then is Bedework's supported admin
+route - write the collection row into the database at build time, give the
+management user `hawtadmin` the `jolokia` role, and have the index rebuilt
+through Jolokia (`org.bedework.bwengine:service=indexing`, operations
+`rebuildIndex`, then `makeAllProd` once `rebuildStatus` says it is done), since
+the index the feature pack ships (built in 2022) is never rebuilt from the
+database on its own.  `bwcli.sh`, which would drive that, dies on a missing
+module (bw-cli-jolokia is not in its module.xml).
+
 `docker-compose.yml` also keeps the opensearch data directory on a named
 volume: on the container's overlay filesystem OpenSearch dies at startup with
 `AlreadyClosedException: Underlying file changed by an external force`.
@@ -101,10 +130,16 @@ Two things are worth knowing before reading a measurement against it:
   `CALDAV:supported-calendar-component-set` and then ignore it, and a
   PROPPATCH of the property afterwards is 403, so every collection a client
   creates is VEVENT-only and a VTODO PUT into it is 403.
-  `vbede` has no usable `tasks` collection either: the Depth:1 PROPFIND of the
-  calendar home lists `tasks`, `Notifications` and `.pendingInbox` with a
-  `getlastmodified` of "now" that is renewed on every listing, and all three
-  404 on any direct request.  `douglm`, whose demo data ships a real one, can
-  store tasks in it.  So the profile grades task and journal storage `unknown`
-  rather than unsupported: the tester had nowhere to put one.  The analysis is
-  in https://github.com/Bedework/bedework/issues/5#issuecomment-5652203366
+  Out of the box `vbede` has no usable `tasks` collection either: the Depth:1
+  PROPFIND of the calendar home lists `tasks`, `Notifications` and
+  `.pendingInbox` with a `getlastmodified` of "now" that is renewed on every
+  listing, and all three 404 on any direct request.  `douglm`, whose demo data
+  ships a real one, can store tasks in it.  In this container Bedework makes
+  `vbede` a real one at every start (see above).  `BedeworkTestServer` in
+  `caldav/testing/docker.py` names it under `tasks` in `test-calendar` and
+  `test-calendar.compatibility-tests`, so the tests and caldav-server-tester
+  use it.  The profile does not name it: the tests wipe the list, and on a real
+  account it holds the user's own tasks.  Journal storage is graded `unknown`:
+  the tester has nowhere to put one.
+  The analysis is in
+  https://github.com/Bedework/bedework/issues/5#issuecomment-5652203366

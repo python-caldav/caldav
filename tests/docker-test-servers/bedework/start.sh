@@ -5,7 +5,7 @@
 #   ./build.sh
 #
 # The container starts four processes (apacheds, h2, opensearch, wildfly) and
-# builds its opensearch indexes on every start, which takes a few minutes.
+# takes a few minutes to deploy.
 #
 # Usage: ./start.sh
 
@@ -23,10 +23,13 @@ fi
 echo "Starting Bedework 5 container (startup takes a few minutes)..."
 docker-compose up -d
 
+# Wait for the task list run.sh has Bedework make rather than the calendar
+# home: it answers only once that has worked.
 echo "Waiting for Bedework to finish deploying..."
-for i in $(seq 1 90); do
-    if curl -sf -o /dev/null -X PROPFIND -H "Depth: 0" \
-            -u vbede:bedework "http://localhost:8811/ucaldav/user/vbede/"; then
+home=http://localhost:8811/ucaldav/user/vbede/
+while true; do
+    if curl -sf --max-time 30 -o /dev/null -X PROPFIND -H "Depth: 0" \
+            -u vbede:bedework "${home}tasks/"; then
         echo ""
         echo "Bedework is ready."
         break
@@ -36,9 +39,14 @@ for i in $(seq 1 90); do
         docker-compose logs --tail=40 bedework
         exit 1
     fi
-    if [ "$i" -eq 90 ]; then
+    if [ "$SECONDS" -ge 600 ]; then
         echo ""
-        echo "Timeout waiting for Bedework to deploy."
+        if curl -sf --max-time 30 -o /dev/null -X PROPFIND -H "Depth: 0" -u vbede:bedework "$home"; then
+            echo "ERROR: Bedework is up, but vbede has no task list."
+            echo "An image built before run.sh made one must be rebuilt:  ./build.sh"
+        else
+            echo "Timeout waiting for Bedework to deploy."
+        fi
         docker-compose logs --tail=40 bedework
         exit 1
     fi
@@ -49,6 +57,7 @@ done
 echo ""
 echo "Bedework 5 is running on http://localhost:8811/"
 echo "  CalDAV: http://localhost:8811/ucaldav/user/vbede/"
+echo "  Tasks:  http://localhost:8811/ucaldav/user/vbede/tasks/"
 echo "  User:   vbede / bedework"
 echo ""
 echo "Run tests from project root:"
