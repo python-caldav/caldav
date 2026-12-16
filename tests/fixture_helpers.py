@@ -140,6 +140,11 @@ async def _get_or_create_impl(
     calendar = None
     created = False
 
+    if supported_calendar_component_set == ["VTODO"]:
+        tasks = configured_task_list(client)
+        if tasks:
+            return (await _maybe_await(principal.calendar(**tasks)), False)
+
     ## First of all, check if the server test config specifies that we
     ## should use a dedicated calendar.  This can be specified in the features
     ## as for now.
@@ -266,16 +271,28 @@ def _supports(client: Any, feature: str) -> bool:
     return features.is_supported(feature) if features else True
 
 
+def configured_task_list(client: Any) -> dict[str, str]:
+    """principal.calendar() keywords for the task list named under ``tasks``
+    in the ``test-calendar`` config, or an empty dict."""
+    features = getattr(client, "features", None)
+    info = features.is_supported("test-calendar", return_type=dict) if features else {}
+    tasks = info.get("tasks") or {}
+    return {k: v for k, v in tasks.items() if k in ("name", "cal_id", "cal_url")}
+
+
 def component_set_unobtainable(client: Any, comp_set: list[str] | None) -> str | None:
     """Why a calendar restricted to ``comp_set`` cannot be had, or ``None``.
 
     Asking for a VTODO-only (or VJOURNAL-only) calendar is how the fixtures get
     somewhere to put tasks on servers that will not mix them with events.  When
     the server also ignores the requested component set (Bedework 5: every
-    calendar a client creates is VEVENT-only), there is nowhere to put them,
-    and the caller should skip rather than fail on the PUT.
+    calendar a client creates is VEVENT-only) and the configuration names no
+    task list, there is nowhere to put them, and the caller should skip rather
+    than fail on the PUT.
     """
     if not comp_set or "VEVENT" in comp_set:
+        return None
+    if comp_set == ["VTODO"] and configured_task_list(client):
         return None
     if _supports(client, "create-calendar.with-supported-component-types"):
         return None

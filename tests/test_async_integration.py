@@ -330,8 +330,8 @@ class AsyncFunctionalTestsBaseClass:
         servers like Nextcloud.
 
         Skips when the server cannot store a task at all, so that every test
-        taking this fixture skips rather than failing on the PUT: Bedework 5 hands
-        out a calendar happily (it accepts the component set with a "200 ok"
+        taking this fixture skips rather than failing on the PUT: Bedework 5, when
+        no task list is configured (``configured_task_list``), hands out a calendar happily (it accepts the component set with a "200 ok"
         propstat and then ignores it, ref
         create-calendar.with-supported-component-types) and answers the VTODO PUT
         with a 403.

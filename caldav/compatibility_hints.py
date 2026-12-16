@@ -1161,12 +1161,12 @@ hence, "fragile".
         "test-calendar": {
             "type": "tests-behaviour",
             "description": "if the server does not allow creating new calendars, then use the calendar with the given name, cal_id or cal_url for running tests, wipe the calendar between each test run (alternative for calendars not supporting the creation of new calendars is a very expensive delete objects one-by-one by uid).  Without it, only a calendar with 'pythoncaldav-test' in its display name or at the test fixture's cal_id is used, and the tests needing a calendar are skipped if there is none",
-            "extra_keys": { "name": "calendar name", "cal_id": "calendar id", "cal_url": "calendar URL", "cleanup-regime": "thorough|pre|post|light|wipe-calendar" }
+            "extra_keys": { "name": "calendar name", "cal_id": "calendar id", "cal_url": "calendar URL", "cleanup-regime": "thorough|pre|post|light|wipe-calendar", "tasks": "where no calendar a client can make takes a task: a task list made outside CalDAV, as a dict of name, cal_id or cal_url, used for the tests needing a VTODO-only calendar" }
         },
         "test-calendar.compatibility-tests": {
             "type": "tests-behaviour",
             "description": "if the server does not allow creating new calendars, then use the calendar with the given name for running the compatibility tests",
-            "extra_keys": { "name": "calendar name", "cleanup": "Set to True to clean up the calendar after compatibility run" } ## if needed, pad up with cal_id, url, etc
+            "extra_keys": { "name": "calendar name", "cleanup": "Set to True to clean up the calendar after compatibility run", "tasks": "where no calendar a client can make takes a task: a task list made outside CalDAV, as a dict of name, cal_id or cal_url, for the task fixtures" } ## if needed, pad up with cal_id, url, etc
         } ## if needed we may pad up with test-calendar.compatibility-tests.events, etc, etc
     }
 
@@ -2334,9 +2334,10 @@ bedework_5_0_0 = {
     "create-calendar.default-opaque": {"value": False},
     "create-calendar.set-displayname": {"support": "full"},
     "create-calendar.stable-url": {"support": "full"},
-    ## Found 2026-11-20 on the docker image: the calendar home's listing
-    ## names tasks/ with a display name and ['VTODO'], and a PROPFIND of
-    ## tasks/ answers 404.  Bedework 3.10 lists no such calendar.
+    ## Found 2026-11-20 on the docker image, before it was given a task list:
+    ## the calendar home's listing names tasks/ with a display name and
+    ## ['VTODO'], and a PROPFIND of tasks/ answers 404 until Bedework has
+    ## really made it.  Bedework 3.10 lists no such calendar.
     "propfind.listed-members-exist": {"support": "broken", "behaviour": "lists a tasks/ calendar that answers 404"},
     ## Not RFC properties; Bedework stores the Apple colour but not the order.
     "calendar-color": {"support": "full"},
@@ -2358,21 +2359,25 @@ bedework_5_0_0 = {
         "support": "broken",
         "behaviour": "asked for VEVENT and VTODO, the calendar reports only VEVENT",
     },
-    ## The caldav-server-tester will yield "unsupported" on tasks and journals.
-    ## Bedework can store tasks on a tasklist, such task lists have been found
-    ## in the demo data, but the CalDAV user cannot create a tasklist.
-    ## The grading is hence set to "fragile".  Perhaps Bedework also supports
-    ## special journal collections, but this is "unknown" as for now.
+    ## Bedework stores tasks in a task list of its own collection type, which
+    ## a CalDAV client cannot create; the docker setup gives vbede one, which
+    ## caldav.testing.docker names under test-calendar.  Measured there by caldav-server-tester
+    ## 2026-12-15.  Perhaps Bedework also supports special journal
+    ## collections, but this is "unknown" as for now.
     "save-load.todo": {
-        "support": "fragile",
-        "behaviour": "only in a server-provisioned task collection; a client cannot create one, and a VTODO PUT into an event calendar is 403",
+        "support": "full",
+        "behaviour": "only in a task list made outside CalDAV (the docker test server has one); a client cannot create one, and a VTODO PUT into an event calendar is 403",
     },
     "save-load.todo.mixed-calendar": {"support": "unsupported"},
     "save-load.journal": {"support": "unknown"},
     "save-load.journal.mixed-calendar": {"support": "unsupported"},
-    ## Not measured: the tester had no task collection to search in.  A Bedework
-    ## user with a working `tasks` collection may well see this work.
-    "search.time-range.todo": {"support": "unknown"},
+    ## Measured 2026-12-16 in the docker server's task list
+    "search.time-range.todo": {"support": "full"},
+    ## caldav-server-tester says full here, as it only looks ahead in time
+    "search.time-range.todo.no-dtstart.no-due": {
+        "support": "fragile",
+        "behaviour": "a task without any dates is found in a range lying ahead, but not in one lying in the past",
+    },
 
     ## Seen 2026-09-13 in testChangeAttendeeStatusWithEmailGiven, which only
     ## started running once save-load.mutable.attendee-partstat came out full.

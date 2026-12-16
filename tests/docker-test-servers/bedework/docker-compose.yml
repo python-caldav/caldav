@@ -12,15 +12,15 @@ services:
       # OpenSearch dies at startup if its node.lock sits on the container's
       # overlay filesystem ("Underlying file changed by an external force").
       # The directory only holds runtime state, and stop.sh removes the volume,
-      # so every run still starts from an empty index.
+      # so every run still starts from the index the image ships.
       - opensearch-data:/home/bedework/wildfly/opensearch/data
     healthcheck:
       test: ["CMD", "curl", "-fs", "-o", "/dev/null", "-X", "PROPFIND",
               "-H", "Depth: 0", "-u", "vbede:bedework",
-              "http://localhost:8080/ucaldav/user/vbede/"]
+              "http://localhost:8080/ucaldav/user/vbede/tasks/"]
       interval: 10s
       timeout: 5s
-      retries: 30
+      retries: 42
       start_period: 180s
 
 volumes:
