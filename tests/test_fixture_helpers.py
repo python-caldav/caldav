@@ -25,6 +25,7 @@ from .fixture_helpers import (
     afix_calendar,
     arelease_calendar,
     component_set_unobtainable,
+    configured_task_list,
     sweep_server,
     sweep_server_once,
     sweep_test_calendars,
@@ -607,9 +608,115 @@ def test_component_set_unobtainable(
     assert bool(component_set_unobtainable(FakeClient(hints), comp_set)) is unobtainable
 
 
-def test_bedework_5_has_nowhere_to_put_a_task() -> None:
+def test_bedework_5_profile_names_no_task_list() -> None:
+    """The fixtures wipe the task list they get, and on a real account `tasks`
+    is the user's own: only the docker server may name it."""
     client = FakeClient(compatibility_hints.bedework_5_0_0)
+    assert configured_task_list(client) == {}
     assert component_set_unobtainable(client, ["VTODO"])
+
+
+def test_the_bedework_docker_server_names_its_task_list(monkeypatch: pytest.MonkeyPatch) -> None:
+    from caldav.testing.docker import BedeworkTestServer
+
+    for name in ("HOST", "PORT", "USERNAME", "PASSWORD"):
+        monkeypatch.delenv(f"BEDEWORK_{name}", raising=False)
+    client = FakeClient(BedeworkTestServer().features)
+    assert configured_task_list(client) == {"cal_id": "tasks"}
+    assert component_set_unobtainable(client, ["VTODO"]) is None
+    assert component_set_unobtainable(client, ["VJOURNAL"])
+    probe = client.features.is_supported("test-calendar.compatibility-tests", return_type=dict)
+    assert probe["tasks"] == {"cal_id": "tasks"}
+
+
+@pytest.mark.parametrize(
+    "config", [{"host": "dav.example.com"}, {"username": "alice"}, {"features": {}}]
+)
+def test_a_bedework_that_is_not_the_docker_one_gets_no_task_list(config: dict[str, Any]) -> None:
+    from caldav.testing.docker import BedeworkTestServer
+
+    assert configured_task_list(FakeClient(BedeworkTestServer(config).features)) == {}
+
+
+NOWHERE_FOR_TASKS = IGNORED | {"save-load.todo.mixed-calendar": False}
+TASK_LIST = {"test-calendar": {"tasks": {"cal_id": "tasks"}}}
+
+
+@pytest.mark.parametrize(
+    ("hints", "lookup"),
+    [
+        ({}, {}),
+        ({"test-calendar": {"cal_id": "shared"}}, {}),
+        (TASK_LIST, {"cal_id": "tasks"}),
+        ## Only what principal.calendar() takes is forwarded.
+        ({"test-calendar": {"tasks": {"cal_url": "/t/", "colour": "red"}}}, {"cal_url": "/t/"}),
+    ],
+)
+def test_configured_task_list(hints: dict[str, Any], lookup: dict[str, str]) -> None:
+    assert configured_task_list(FakeClient(hints)) == lookup
+
+
+def test_a_configured_task_list_makes_tasks_obtainable() -> None:
+    assert component_set_unobtainable(FakeClient(NOWHERE_FOR_TASKS), ["VTODO"])
+    client = FakeClient(NOWHERE_FOR_TASKS | TASK_LIST)
+    assert component_set_unobtainable(client, ["VTODO"]) is None
+
+
+@pytest.mark.parametrize("main", [{}, {"cal_id": "shared"}])
+@pytest.mark.asyncio
+async def test_a_task_fixture_gets_the_configured_task_list(main: dict[str, str]) -> None:
+    """Also next to a configured main calendar.  Setup and teardown empty it,
+    and never delete it."""
+    task_list = FakeCalendar(url="http://dav.example.com/tasks/", n_objects=2)
+    principal = FakePrincipal({"tasks": task_list, "shared": FakeCalendar()})
+    tasks = {"test-calendar": main | TASK_LIST["test-calendar"]}
+    client = FakeClient(NOWHERE_FOR_TASKS | tasks)
+
+    calendar, created = await afix_calendar(
+        client,
+        principal,
+        cal_id="pythoncaldav-test-tasks",
+        supported_calendar_component_set=["VTODO"],
+    )
+
+    assert calendar is task_list
+    assert not created
+    assert task_list.objects == []
+    assert principal.make_calendar_calls == []
+
+    task_list.objects.append(FakeObject(task_list))
+    await arelease_calendar(client, calendar, created)
+    assert task_list.objects == []
+    assert not task_list.deleted
+
+
+@pytest.mark.parametrize("creation", [True, False])
+def test_the_sync_task_fixture_gets_it_emptied(creation: bool) -> None:
+    """Leftovers of an earlier run must be gone before the test starts, also
+    where no calendar can be created; events do not go there."""
+    fixture = FunctionalFixtureProbe("light")
+    fixture.caldav = FakeClient(NOWHERE_FOR_TASKS | TASK_LIST | {"create-calendar": creation})
+    fixture.is_supported = fixture.caldav.features.is_supported  # type: ignore[method-assign]
+    task_list = FunctionalCalendar(fixture.principal, "tasks", "tasks")
+    events = FunctionalCalendar(fixture.principal, "pythoncaldav-test", "pythoncaldav-test")
+    fixture.principal.calendars = {"tasks": task_list, "pythoncaldav-test": events}
+    task_list.add_event("leftover")
+
+    assert fixture._fixCalendar(supported_calendar_component_set=["VTODO"]) is task_list
+    assert task_list.events == []
+    assert not task_list.deleted
+    assert fixture._fixCalendar() is not task_list
+
+
+@pytest.mark.asyncio
+async def test_an_event_fixture_ignores_the_configured_task_list() -> None:
+    principal = FakePrincipal({"tasks": FakeCalendar(url="http://dav.example.com/tasks/")})
+    client = FakeClient(NOWHERE_FOR_TASKS | TASK_LIST)
+
+    calendar, created = await _get_or_create_impl(client, principal, cal_id="pythoncaldav-test")
+
+    assert calendar.url == "http://dav.example.com/pythoncaldav-test/"
+    assert created
 
 
 ## Where a restricted calendar is out of reach, as it was before the

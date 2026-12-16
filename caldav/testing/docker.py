@@ -268,6 +268,13 @@ class BedeworkTestServer(DockerTestServer):
         config.setdefault("password", os.environ.get("BEDEWORK_PASSWORD", "bedework"))
         if "features" not in config:
             config["features"] = compatibility_hints.bedework_5_0_0.copy()
+            ## The task list the image has Bedework make for vbede, see its
+            ## run.sh.  Not in the profile, and not for another host or user:
+            ## the tests wipe it, and on a real account `tasks` is the user's.
+            if config["host"] in ("localhost", "127.0.0.1") and config["username"] == "vbede":
+                tasks = {"tasks": {"cal_id": "tasks"}}
+                config["features"]["test-calendar"] = tasks
+                config["features"]["test-calendar.compatibility-tests"] = tasks
         super().__init__(config)
 
     def _default_port(self) -> int:

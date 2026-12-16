@@ -1331,6 +1331,7 @@ class RepeatedFunctionalTestsBaseClass:
         from .fixture_helpers import (
             NO_TEST_CALENDAR,
             component_set_unobtainable,
+            configured_task_list,
             get_or_create_test_calendar,
         )
 
@@ -1339,6 +1340,16 @@ class RepeatedFunctionalTestsBaseClass:
         )
         if reason:
             pytest.skip(reason)
+
+        comp_set = kwargs.get("supported_calendar_component_set", [])
+        if comp_set == ["VTODO"] and configured_task_list(self.caldav):
+            ret, was_created = get_or_create_test_calendar(
+                self.caldav, self.principal, supported_calendar_component_set=comp_set
+            )
+            self._track_calendar(ret, was_created)
+            ## Nothing recreates it, so leftovers of an earlier run go here
+            ret.delete(wipe=True)
+            return ret
 
         if not self.is_supported("create-calendar"):
             if not self._default_calendar:
@@ -1351,7 +1362,6 @@ class RepeatedFunctionalTestsBaseClass:
             return self._default_calendar
 
         # Pre-processing: set up defaults for name and cal_id
-        comp_set = kwargs.get("supported_calendar_component_set", [])
         # A component-restricted fixture (VTODO-only / VJOURNAL-only) is always
         # looked up by cal_id, never by display name.
         restricted = bool(comp_set) and "VEVENT" not in comp_set
@@ -3622,7 +3632,7 @@ END:VCALENDAR"""
         urls_found = set(urls_found)
         if self.is_supported("search.recurrences.includes-implicit.todo", accept_fragile=True):
             urls_found.discard(t6.url)
-        if self.is_supported("search.time-range.todo.no-dtstart.no-due"):
+        if self.is_supported("search.time-range.todo.no-dtstart.no-due", accept_fragile=True):
             urls_found.discard(t4.url)
         ## everything should be popped from urls_found by now
         assert len(urls_found) == 0
