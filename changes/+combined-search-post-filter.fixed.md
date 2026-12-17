@@ -1,0 +1,1 @@
+`search(..., post_filter=False)` on a server where `search.combined-is-logical-and` is unsupported no longer strips the property filters from a time-range search and filters the result client-side: as with every other workaround, `post_filter=False` sends the query as asked and returns the server's answer.

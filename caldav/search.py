@@ -1,6 +1,7 @@
 import inspect
 import logging
 import re
+from collections.abc import Iterable
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
@@ -317,21 +318,29 @@ def _dedup_resources(matches: list) -> list:
     return objects
 
 
-def _text_search_untrusted(features: Any) -> bool:
+def _text_search_untrusted(features: Any, text_filters: Iterable[str] = ()) -> bool:
     """Whether an empty text search may be the server failing rather than a miss.
 
     Decides if ``_hacks="insist"`` retries without the text filters, which
     downloads everything and filters client-side.  Only a feature profile
     saying so makes it untrusted; the filter is sent with the i;octet
-    collation, hence search.text.case-sensitive (CCS lacks it).  A
+    collation, so without search.text.case-sensitive a miss proves nothing.  A
     search-cache delay counts too: until the index catches up, a text filter
     matches nothing while an unfiltered REPORT finds the object (purelymail).
     With no profile configured nothing says the text search is broken, and
     fetching the whole calendar on every miss is too disruptive to do on a guess.
+
+    ``text_filters`` names the properties the query filters on.  A query on
+    UID alone is trusted wherever the profile says UID search works, as
+    search.text.uid is probed with the query search() sends, i;octet and
+    all: also where other text searches fail (Zimbra, Bedework) or their
+    case-sensitivity is unknown or unsupported (#892).
     """
     if features.backward_compatibility_mode:
         return False
-    if not features.is_supported("search.text.case-sensitive"):
+    if not features.is_supported("search.text.case-sensitive") and not (
+        set(text_filters) == {"uid"} and features.is_supported("search.text.uid")
+    ):
         return True
     return features.is_supported("search-cache", dict).get("behaviour", "normal") == "delay"
 
@@ -570,6 +579,10 @@ class CalDAVSearcher(Searcher):
                 locale=locale,
             )
 
+    def _text_filter_props(self) -> list[str]:
+        """The properties filtered on a value, i.e. all but ``undef``."""
+        return [prop for prop, op in self._property_operator.items() if op != "undef"]
+
     def _clone_without_filters(
         self,
         filters_to_remove: list[str] | None = None,
@@ -747,14 +760,24 @@ class CalDAVSearcher(Searcher):
         ## special compatibility-case for servers that do not support text search at all
         ## (e.g. Zimbra and Robur, which ignore the filter and return everything).
         ## Remove all text-value filters and rely on client-side post_filter instead.
+        ## A server may still filter on UID (search.text.uid: Zimbra, Bedework 5),
+        ## so the UID filter stays in the query there, sparing a download of
+        ## the whole calendar for every lookup, found or not.
         if (
             cw
             and not calendar.client.features.is_supported("search.text")
             and self._property_filters
             and post_filter is not False
         ):
+            ## Only where an empty answer is trusted: a retry without the
+            ## filter would download the calendar anyway (search-cache delay)
+            keep_uid = (
+                "uid" in self._property_filters
+                and calendar.client.features.is_supported("search.text.uid")
+                and not _text_search_untrusted(calendar.client.features, ["uid"])
+            )
             text_filter_props = [
-                prop for prop, op in self._property_operator.items() if op != "undef"
+                prop for prop in self._text_filter_props() if not (keep_uid and prop == "uid")
             ]
             if text_filter_props:
                 clone = self._clone_without_filters(text_filter_props)
@@ -867,7 +890,11 @@ class CalDAVSearcher(Searcher):
 
         ## special compatibility-case for servers that does not
         ## support combined searches very well
-        if cw and not calendar.client.features.is_supported("search.combined-is-logical-and"):
+        if (
+            cw
+            and not calendar.client.features.is_supported("search.combined-is-logical-and")
+            and post_filter is not False
+        ):
             if self.start or self.end:
                 if self._property_filters:
                     clone = self._clone_without_filters(clear_all_filters=True)
@@ -1067,8 +1094,8 @@ class CalDAVSearcher(Searcher):
                 return
 
             ## If _hacks=="insist" and still no results despite having text property
-            ## filters, the server may not support text search (e.g. CCS with i;octet
-            ## collation), or its search index may lag behind the writes (e.g.
+            ## filters, the server may not support text search (i;octet collation,
+            ## search.text.case-sensitive), or its search index may lag behind the writes (e.g.
             ## purelymail, for minutes).  Retry without the text filters and rely
             ## on client-side post_filter (which is guaranteed True in get_object_by_uid).
             ## Only on a server whose profile says its text search fails: anywhere
@@ -1078,11 +1105,9 @@ class CalDAVSearcher(Searcher):
                 not objects
                 and _hacks == "insist"
                 and self._property_filters
-                and _text_search_untrusted(calendar.client.features)
+                and _text_search_untrusted(calendar.client.features, self._text_filter_props())
             ):
-                non_undef_filters = [
-                    prop for prop, op in self._property_operator.items() if op != "undef"
-                ]
+                non_undef_filters = self._text_filter_props()
                 if non_undef_filters:
                     clone = self._clone_without_filters(non_undef_filters)
                     result = yield (
@@ -1275,7 +1300,9 @@ class CalDAVSearcher(Searcher):
         ## An empty answer is genuine as long as some other comp-type matched
         ## (get_object_by_uid on a VTODO used to fetch all events and journals),
         ## so insist only when the whole split came back empty.
-        insist_twice = _hacks == "insist" and _text_search_untrusted(calendar.client.features)
+        insist_twice = _hacks == "insist" and _text_search_untrusted(
+            calendar.client.features, self._text_filter_props()
+        )
         for hacks in [None, _hacks] if insist_twice else [_hacks]:
             for comp_class in (Event, Todo, Journal):
                 if not calendar.client.features.is_supported(
@@ -1383,7 +1410,9 @@ class CalDAVSearcher(Searcher):
         base = self._comptype_split_base()
 
         ## See _search_with_comptypes for why "insist" is deferred.
-        insist_twice = _hacks == "insist" and _text_search_untrusted(calendar.client.features)
+        insist_twice = _hacks == "insist" and _text_search_untrusted(
+            calendar.client.features, self._text_filter_props()
+        )
         for hacks in [None, _hacks] if insist_twice else [_hacks]:
             for comp_class in (Event, Todo, Journal):
                 if not calendar.client.features.is_supported(
