@@ -2262,7 +2262,10 @@ bedework_3_10_3 = {
     'search.time-range.alarm': {'support': 'unsupported'},
     "freebusy-query": True,
     "search.time-range.todo": False,
-    "search.text": False, ## sometimes ungraceful
+    ## Not ignored, so not unsupported: the text-match is applied and finds
+    ## nothing.  Probed 2026-12-10 by caldav-server-tester; was "unsupported,
+    ## sometimes ungraceful" before that.
+    "search.text": {"support": "broken", "behaviour": "a text-match on SUMMARY finds nothing, also for the exact value"},
     "search.recurrences": False,
     "sync-token": { "support": "fragile" },
     "sync-token.invalid-token": {"support": "full"},
@@ -2469,16 +2472,20 @@ bedework_5_0_0 = {
     ## Better than this feature's "unsupported" default: a time-range query
     ## with no comp-type filter does return the objects in range.
     "search.time-range.comp-type-optional": {"support": "full"},
-    ## No text-match matches anything on a text property: a match on SUMMARY
-    ## comes back empty for i;octet, i;ascii-casemap and i;unicode-casemap
-    ## alike, on the full property value as well as on a substring.  The verdict
+    ## No text-match matches anything on a text property: a match on SUMMARY,
+    ## DESCRIPTION, LOCATION or CATEGORIES comes back empty for i;octet,
+    ## i;ascii-casemap and i;unicode-casemap alike, on the full property value
+    ## as well as on a substring, and a negated one finds the event even when
+    ## its text does match (raw queries, 2026-12-16).  The filter is applied, not
+    ## ignored, so this is broken rather than unsupported.  The verdict
     ## goes on the parent, which its children inherit - with only the children
     ## set it resolved to its default "full", which claimed a text search
     ## Bedework cannot do and silently disarmed the deliberate
     ## skip_unless_support("search.text") that keeps testEditSingleRecurrence
     ## off this server.  (A CLASS match does work, but only under
-    ## i;ascii-casemap.)
-    "search.text": {"support": "unsupported"},
+    ## i;ascii-casemap, and a STATUS match only under i;octet or
+    ## i;unicode-casemap.)
+    "search.text": {"support": "broken", "behaviour": "a text-match on SUMMARY, DESCRIPTION, LOCATION or CATEGORIES finds nothing, also for the exact value"},
     "search.time-range.alarm": {"support": "unsupported"},
 
     ## Until the library decoded the PUT etag, the sync-token probe aborted on an
