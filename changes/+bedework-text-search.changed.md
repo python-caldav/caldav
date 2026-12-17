@@ -1,0 +1,1 @@
+`compatibility_hints`: `search.text` is `broken` rather than `unsupported` for Bedework (profiles `bedework_3_10_3` and `bedework_5_0_0`): the server does not ignore a text filter, it finds nothing with it.  `search()` behaves as before: it filters on text client-side there.
