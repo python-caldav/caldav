@@ -2038,6 +2038,11 @@ class Calendar(DAVObject):
         complicated searches will give different results on different
         servers.
 
+        If parsing an object from the server raises ``ValueError``, the
+        client-side filter will log the object's URL and the error. It keeps
+        the original object even if it does not match the search filters. Accessing its
+        ``icalendar_component`` property raises ``ValueError``.
+
         ``todo`` - searches explicitly for todo.  Unless
         ``include_completed`` is specified, there is some special
         logic ensuring only pending tasks is returned.
