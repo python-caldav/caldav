@@ -2291,8 +2291,10 @@ bedework_3_10_3 = {
     ## (not expected to be working though)
     "scheduling": {"support": "unknown"},
 
-    ## TODO: play with this and see if it's needed
-    'save-load.icalendar.related-to': {'support': 'broken', 'behaviour': 'first RELATED-TO line is preserved but subsequent RELATED-TO lines are stripped'},
+    ## The event model holds a single RELATED-TO: each line overwrites the
+    ## previous one, so the last wins (measured 2026-12-22, raw PUT/GET with
+    ## three lines in either order).
+    'save-load.icalendar.related-to': {'support': 'broken', 'behaviour': 'only the last RELATED-TO line is kept, the others are stripped'},
     ## Bedework omits DAV:resourcetype from an allprop PROPFIND response.
     "propfind.allprop.resourcetype": {"support": "unsupported"},
     ## If-Match: * is backwards here as on 5.0.0; the PUT etag is not encoded yet.
@@ -2438,11 +2440,11 @@ bedework_5_0_0 = {
     ## Spelled out so the "quirk" above does not bleed into them via the parent.
     "search.recurrences.expanded.exception": {"support": "full"},
     "search.recurrences.expanded.todo": {"support": "unknown"},
-    ## Unchanged from 3.10.3, and still the open question in the tester's
-    ## docs/TODO.md.
+    ## Bedework's event model holds a single RELATED-TO: Ical2BwEvent calls
+    ## setRelatedTo() for every line, so the last one wins.  Same on 3.10.3.
     "save-load.icalendar.related-to": {
         "support": "broken",
-        "behaviour": "first RELATED-TO line preserved but subsequent RELATED-TO lines are stripped",
+        "behaviour": "only the last RELATED-TO line is kept, the others are stripped",
     },
     ## bw-webdav WebdavNsIntf.putContent URL-encodes the header, GetMethod does
     ## not, and CaldavBWIntf.putEvent compares If-Match as a raw string.  The
