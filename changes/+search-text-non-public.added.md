@@ -1,0 +1,1 @@
+New server hint `search.text.non-public`: whether a text search on SUMMARY finds an event whose CLASS is CONFIDENTIAL or PRIVATE.  Where it is not set, it follows `search.text`.  Zimbra does not find them (`unsupported`).
