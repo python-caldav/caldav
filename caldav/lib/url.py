@@ -13,6 +13,16 @@ else:
     from typing import Self
 
 
+def _picklable_parse_result(
+    scheme: str, netloc: str, path: str, params: str, query: str, fragment: str
+) -> ParseResult:
+    """Pickling a directly instantiated ParseResult raises TypeError on Python 3.15,
+    and the one that urlparse("")._replace() returns here pickles."""
+    return urlparse("")._replace(
+        scheme=scheme, netloc=netloc, path=path, params=params, query=query, fragment=fragment
+    )
+
+
 def requote_path(path: str, safe: str = "/") -> str:
     """Normalise ``path`` without ever rewriting the spelling of an ``@``.
 
@@ -258,8 +268,9 @@ class URL:
     def unauth(self) -> "URL":
         if not self.is_auth():
             return self
+        ## This works around https://github.com/python/cpython/issues/160761.
         return self._derive(
-            ParseResult(
+            _picklable_parse_result(
                 self.scheme,
                 "%s:%s" % (self.hostname, self.port or {"https": 443, "http": 80}[self.scheme]),
                 self.path.replace("//", "/"),
@@ -333,8 +344,9 @@ class URL:
             if self.path.endswith("/"):
                 sep = ""
             ret_path = "%s%s%s" % (self.path, sep, path.path)
+        ## This works around https://github.com/python/cpython/issues/160761.
         return self._derive(
-            ParseResult(
+            _picklable_parse_result(
                 self.scheme or path.scheme,
                 self.netloc or path.netloc,
                 ret_path,

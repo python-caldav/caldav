@@ -85,7 +85,9 @@ def _get_base_date() -> datetime:
     global _base_date
     if _base_date is None:
         tomorrow = datetime.now(tz=timezone.utc).date() + timedelta(days=1)
-        _base_date = datetime(tomorrow.year, tomorrow.month, tomorrow.day, 12, 0, 0)
+        _base_date = datetime(
+            tomorrow.year, tomorrow.month, tomorrow.day, 12, 0, 0, tzinfo=timezone.utc
+        )
     return _base_date
 
 

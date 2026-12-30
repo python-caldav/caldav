@@ -2271,6 +2271,7 @@ END:VCALENDAR"""
 
         # 10) pickle
         assert pickle.loads(pickle.dumps(url1)) == url1
+        assert pickle.loads(pickle.dumps(url7.unauth())) == url7.unauth()
 
     def testURLJoinHostAlias(self):
         """An href on an aliased host is joined by path onto self's host,
