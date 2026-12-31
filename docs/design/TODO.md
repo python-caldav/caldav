@@ -12,22 +12,6 @@
 
 `scheduling_setup` in `tests/test_async_integration.py` closes a client only on its `continue` branches.  If `check_scheduling_support()`, `principal()`, `aget_or_create_test_calendar()` or `cleanup_calendar_objects()` raises, the fixture exits before `yield`, and that client plus every one already set up stays open.  Their connections outlive the test's event loop and surface later as `ResourceWarning: loop is closed` in an unrelated test.  Fix: an `AsyncExitStack` around the setup and the `yield`.
 
-## Nextcloud UNIQUE Constraint Violations
-
-**Status**: Known issue, needs upstream investigation
-**Priority**: Low (doesn't block caldav work)
-
-### Problem
-Nextcloud does not allow reusing a UID after deletion — the internal database retains the constraint even after the CalDAV object is deleted.  This causes intermittent UNIQUE constraint violation errors (500) when `ServerQuirkChecker.check_all()` deletes and recreates test objects with the same UID.
-
-This violates CalDAV RFC expectations and is a Nextcloud bug.  Restarting the Docker container resolves it by clearing internal state.
-
-### Next Steps
-1. Search Nextcloud issue tracker for similar reports
-2. File upstream bug report with reproduction steps
-3. Consider adding server quirk detection in caldav_server_tester
-4. Document workaround: avoid UID reuse with Nextcloud, or restart container between test runs
-
 ## `towncrier check` in CI
 
 towncrier was set up after 3.5.0 (`changes/README.md`).  Not done: a CI job running `towncrier check` on pull requests (with `--compare-with origin/master`, as towncrier defaults to `origin/main`), so that a missing changelog fragment is caught.  It needs a way to skip test/docs-only pull requests, which need no entry (e.g. a `no-changelog` label), and should not be enabled before the open pull requests have been moved to fragments.  Note that `towncrier check` also passes when `CHANGELOG.md` itself was edited, so it does not catch a pull request that still edits it directly.  Also consider `sphinxcontrib-towncrier`, as from 3.5.0 on there is no "Unreleased" section in `CHANGELOG.md`.
