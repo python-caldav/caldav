@@ -32,7 +32,7 @@ repos:
         stages: [commit-msg]
 
   - repo: https://github.com/lycheeverse/lychee
-    rev: lychee-v0.24.2
+    rev: lychee-v0.25.0
     hooks:
       - id: lychee
         args: ["--no-progress", "--timeout", "10", "--max-cache-age=30d", "--cache"]
