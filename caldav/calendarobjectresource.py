@@ -2394,7 +2394,7 @@ class CalendarObjectResource(DAVObject):
                 return None
             try:
                 self._set_vobject_instance(
-                    vobject.readOne(to_unicode(self._get_data()))  # type: ignore
+                    vcal.read_vobject(to_unicode(self._get_data()))  # type: ignore
                 )
             except:
                 log.critical(

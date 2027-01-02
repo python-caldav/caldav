@@ -147,6 +147,86 @@ def parse_ical(data, context: str | None = None) -> icalendar.Calendar:
     return icalendar.Calendar.from_ical(data)
 
 
+_VTIMEZONE = re.compile(
+    r"^BEGIN:VTIMEZONE\r?\n.*?^END:VTIMEZONE\r?\n",
+    re.MULTILINE | re.DOTALL | re.IGNORECASE,
+)
+_TZID = re.compile(r"^TZID:([^\r\n]+)", re.MULTILINE | re.IGNORECASE)
+
+
+_IANA_NAMES: "dict | None" = None
+
+
+def _iana_names():
+    """Map lowercased tz database names to their canonical spelling"""
+    global _IANA_NAMES
+    if _IANA_NAMES is None:
+        _IANA_NAMES = {name.lower(): name for name in zoneinfo.available_timezones()}
+    return _IANA_NAMES
+
+
+class _SpelledZoneInfo(zoneinfo.ZoneInfo):
+    """A zone which vobject saves with the TZID spelling found in the data"""
+
+    tzid_in_data: str
+
+    @property
+    def key(self):
+        return self.tzid_in_data
+
+
+def _zone(tzid: str, name: str) -> zoneinfo.ZoneInfo:
+    if tzid == name:
+        return zoneinfo.ZoneInfo(name)
+    zone = _SpelledZoneInfo.no_cache(name)
+    zone.tzid_in_data = tzid
+    return zone
+
+
+## vobject treats these specially on serialization; leave them alone
+_UTC_NAMES = {"utc", "etc/utc", "gmt", "etc/gmt", "uct", "etc/uct", "zulu", "etc/zulu"}
+
+
+def _split_iana_vtimezones(data: str):
+    """Separate out the VTIMEZONE blocks whose TZID is a tz database name.
+
+    Returns the remaining data and a list of (tzid, canonical name, block).
+    """
+    found = []
+    if "VTIMEZONE" not in data.upper():
+        return data, found
+
+    def replace(match):
+        block = match.group(0)
+        tzid = _TZID.search(re.sub(r"\r?\n[ \t]", "", block))
+        if tzid:
+            tzid = tzid.group(1).strip()
+            name = _iana_names().get(tzid.lstrip("/").lower())
+            if name and name.lower() not in _UTC_NAMES:
+                found.append((tzid, name, block))
+                return ""
+        return block
+
+    return _VTIMEZONE.sub(replace, data), found
+
+
+def read_vobject(data: str):
+    """Like vobject.readOne, but use the tz database for IANA TZIDs.
+
+    The original VTIMEZONE blocks are kept, so reading does not alter them.
+    """
+    import vobject
+
+    stripped, found = _split_iana_vtimezones(data)
+    for tzid, name, _ in found:
+        vobject.icalendar.registerTzid(tzid, _zone(tzid, name))
+    calendar = vobject.readOne(stripped)
+    for _, _, block in found:
+        ## transform=False, or vobject would register the stale rules again
+        calendar.add(vobject.readOne(block, transform=False))
+    return calendar
+
+
 ## Fixups to the icalendar data to work around compatibility issues.
 
 ## TODO:

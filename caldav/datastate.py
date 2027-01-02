@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 
 import icalendar
 
-from caldav.lib.vcal import parse_ical
+from caldav.lib.vcal import parse_ical, read_vobject
 
 if TYPE_CHECKING:
     import vobject
@@ -137,9 +137,7 @@ class RawDataState(DataState):
         return parse_ical(self._data)
 
     def get_vobject_copy(self) -> vobject.base.Component:
-        import vobject
-
-        return vobject.readOne(self._data)
+        return read_vobject(self._data)
 
     def get_uid(self) -> str | None:
         # Optimization: use regex instead of full parsing.  A long UID
@@ -214,9 +212,7 @@ class IcalendarState(DataState):
         return self._calendar
 
     def get_vobject_copy(self) -> vobject.base.Component:
-        import vobject
-
-        return vobject.readOne(self.get_data())
+        return read_vobject(self.get_data())
 
     def get_uid(self) -> str | None:
         for comp in self._calendar.subcomponents:
